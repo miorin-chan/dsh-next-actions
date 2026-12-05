@@ -118,7 +118,9 @@ const STYLES = `
   color: var(--dsw-alias-label-tertiary);
   cursor: pointer;
 }
-.dshna-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+@media (hover: hover) {
+  .dshna-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+}
     /* Collapsed card: one quiet row, like the process row, on the card's 4px offset. */
 .dshna-summary {
   box-sizing: border-box;
@@ -141,7 +143,9 @@ const STYLES = `
   text-align: left;
   cursor: pointer;
 }
-.dshna-summary:hover { color: var(--dsw-alias-label-secondary); }
+@media (hover: hover) {
+  .dshna-summary:hover { color: var(--dsw-alias-label-secondary); }
+}
 .dshna-summary > svg, .dshna-summary-title { flex: none; }
 .dshna-summary > .dshna-mark { margin-right: 0; }
 .dshna-summary-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -167,7 +171,9 @@ const STYLES = `
   cursor: pointer;
 }
 .dshna-chip > svg { flex: none; margin-top: 4px; }
-.dshna-chip:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+@media (hover: hover) {
+  .dshna-chip:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+}
 .dshna-chip:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }
 .dshna-chip:disabled { cursor: not-allowed; opacity: .4; }
 .dshna-chip:focus-visible, .dshna-toggle:focus-visible, .dshna-summary:focus-visible {
@@ -1316,7 +1322,12 @@ export const inject = ['slots', 'locale', 'uiConversation']
  * or the slot lifetime.
  */
 export function apply(ctx: Context): void {
-  sharedCtx = ctx
+  ctx.effect(() => {
+    sharedCtx = ctx
+    return () => {
+      if (sharedCtx === ctx) sharedCtx = null
+    }
+  }, 'dsh-next-actions: shared context')
   ctx.effect(
     () => ctx.locale.register(NS, { en: EN, zh: ZH, ja: JA, es: ES, fr: FR, de: DE, ru: RU, pt: PT }),
     'dsh-next-actions: locale',

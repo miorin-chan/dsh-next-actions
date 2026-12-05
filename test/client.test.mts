@@ -821,3 +821,93 @@ test('process row maps call phases to running, ok and error', () => {
   assert.equal(rowState('result', { isError: true }), 'error')
   assert.equal(rowState('result', { error: { code: 'interrupted' } }), 'error')
 })
+
+test('hover styles are guarded by @media (hover: hover)', () => {
+  const hoverBlocks = []
+  const withoutHoverMedia = styles.replace(/@media\s*\(hover:\s*hover\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_match, body) => {
+    hoverBlocks.push(body)
+    return ''
+  })
+  assert.equal(hoverBlocks.length > 0, true, 'expected at least one @media (hover: hover) block')
+  const guarded = hoverBlocks.join('\n')
+  for (const selector of ['.dshna-toggle:hover', '.dshna-summary:hover', '.dshna-chip:hover:not(:disabled)']) {
+    assert.equal(guarded.includes(selector), true, `${selector} must be inside @media (hover: hover)`)
+  }
+  assert.equal(withoutHoverMedia.includes(':hover'), false, 'no :hover rule may appear outside @media (hover: hover)')
+  assert.ok(
+    styles.indexOf('.dshna-chip:hover:not(:disabled)') < styles.indexOf('.dshna-chip:active:not(:disabled)'),
+    ':active rule must remain after :hover rule',
+  )
+})
+
+test('plugin ctx.effect teardown clears sharedCtx without clobbering a newer apply', () => {
+  const fresh = loadBundle()
+
+  const applyWithFocus = () => {
+    const focusCalls = []
+    const getCalls = []
+    const disposers = []
+    const ctx = {
+      effect(fn) {
+        const cleanup = fn()
+        if (typeof cleanup === 'function') disposers.push(cleanup)
+      },
+      get(service) {
+        getCalls.push(service)
+        if (service !== 'conversation') return undefined
+        return {
+          input: {
+            shell: (sessionId) => ({
+              focus: () => { focusCalls.push(sessionId) },
+            }),
+          },
+        }
+      },
+      locale: { register: () => () => {} },
+      uiConversation: { events: { register: () => () => {} } },
+      slots: { inject: (_name, fn) => fn(), register: () => () => {} },
+    }
+    const previousDocument = globalThis.document
+    globalThis.document = { createElement: () => ({ dataset: {}, remove() {} }), head: { appendChild() {} } }
+    try {
+      fresh.apply(ctx)
+    } finally {
+      if (previousDocument === undefined) delete globalThis.document
+      else globalThis.document = previousDocument
+    }
+    return {
+      focusCalls,
+      getCalls,
+      dispose() {
+        for (const cleanup of disposers.splice(0).reverse()) cleanup()
+      },
+    }
+  }
+
+  // Active context receives focus; teardown clears sharedCtx so fill no longer queries or focuses it.
+  const first = applyWithFocus()
+  fresh.__test.fill(actions(), '', null, 'Run tests.', 's1')
+  assert.deepEqual(first.focusCalls, ['s1'])
+  assert.deepEqual(first.getCalls, ['conversation'])
+
+  first.dispose()
+  fresh.__test.fill(actions(), '', null, 'Run tests.', 's2')
+  assert.deepEqual(first.focusCalls, ['s1'])
+  assert.deepEqual(first.getCalls, ['conversation'])
+
+  // Disposing an older context after a newer apply(ctx2) leaves ctx2 active until ctx2 itself is disposed.
+  const older = applyWithFocus()
+  const newer = applyWithFocus()
+  fresh.__test.fill(actions(), '', null, 'First.', 's3')
+  assert.deepEqual(older.focusCalls, [])
+  assert.deepEqual(newer.focusCalls, ['s3'])
+
+  older.dispose()
+  fresh.__test.fill(actions(), '', null, 'Second.', 's4')
+  assert.deepEqual(older.focusCalls, [])
+  assert.deepEqual(newer.focusCalls, ['s3', 's4'])
+
+  newer.dispose()
+  fresh.__test.fill(actions(), '', null, 'Third.', 's5')
+  assert.deepEqual(newer.focusCalls, ['s3', 's4'])
+})
