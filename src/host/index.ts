@@ -12,7 +12,7 @@
 
 import type { Context, Disposable } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolRegistry } from '@deepseek-ai/dsh-tools'
 import { buildMeta, LIMITS, overwideLabels } from '../lib/normalize.js'
 import type { CardMeta } from '../lib/normalize.js'
 
@@ -206,15 +206,32 @@ export function apply(ctx: Context, config?: unknown): void {
   // The executor awaits `execute`'s return value; the declared contract types
   // it as a Promise, which the synchronous body intentionally does not return.
   const definition = TOOL as unknown as ToolDefinition
+  const allowed = new WeakSet<object>()
+  const seen = new WeakSet<object>()
+  const registry: Pick<ToolRegistry, 'get' | 'getAll'> = {
+    get(name, scope) {
+      if (name !== TOOL_NAME) return undefined
+      if (scope === undefined) return definition
+      return allowed.has(scope) ? definition : undefined
+    },
+    getAll(scope) {
+      if (scope === undefined) return [definition]
+      return allowed.has(scope) ? [definition] : []
+    },
+  }
   ctx.effect(
-    () => ctx.tools.register(definition, { when: ({ agent }) => isRootAgent(agent) }),
+    () => ctx.tools.include(registry),
     'dsh-next-actions: tool',
   )
 
   /** agent → disposer of its prompt section. */
   const installed = new Map<Agent, Disposable<Promise<void>>>()
   const install = (agent: Agent): void => {
-    if (installed.has(agent) || !isRootAgent(agent)) return
+    if (seen.has(agent)) return
+    seen.add(agent)
+    if (!isRootAgent(agent)) return
+    allowed.add(agent)
+    if (installed.has(agent)) return
     try {
       const prompt = agent.ctx.systemPrompt
       const base = prompt.getSectionOrder?.('TOOL_REPORT')
@@ -243,6 +260,7 @@ export function apply(ctx: Context, config?: unknown): void {
       return undefined
     })
     const offDisposed = ctx.on('agent/disposed', ({ agent }) => {
+      allowed.delete(agent)
       installed.delete(agent)
     })
     try {

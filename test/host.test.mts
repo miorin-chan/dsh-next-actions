@@ -192,7 +192,7 @@ function agent({ origin } = {}) {
 function mount({ config, agents = [], listThrows = false, logger = true } = {}) {
   const cleanups = []
   const handlers = new Map()
-  const registrations = []
+  const inclusions = []
   const warnings = []
   const ctx = {
     effect: (fn) => {
@@ -204,9 +204,12 @@ function mount({ config, agents = [], listThrows = false, logger = true } = {}) 
       return () => handlers.delete(event)
     },
     tools: {
-      register: (definition, options) => {
-        registrations.push({ definition, options })
-        return () => {}
+      include: (registry) => {
+        inclusions.push(registry)
+        return () => {
+          const index = inclusions.indexOf(registry)
+          if (index >= 0) inclusions.splice(index, 1)
+        }
       },
     },
     // Current AgentRegistry surface: list(), no roots(). The plugin must not
@@ -218,24 +221,39 @@ function mount({ config, agents = [], listThrows = false, logger = true } = {}) 
     ...logger ? { logger: { warn: (message) => warnings.push(message) } } : {},
   }
   apply(ctx, config)
-  return { ctx, handlers, registrations, agents, warnings, dispose: () => cleanups.forEach((cleanup) => cleanup()) }
+  return { ctx, handlers, inclusions, agents, warnings, dispose: () => cleanups.forEach((cleanup) => cleanup()) }
 }
 
-test('apply registers the tool gated to ordinary session agents', () => {
+test('apply includes the tool gated to ordinary session agents', () => {
   const root = agent()
   const sub = agent({ origin: 'subagent' })
-  const { registrations, warnings } = mount({ agents: [root] })
-  assert.equal(registrations.length, 1)
-  assert.equal(registrations[0].definition.name, 'suggest_next_actions')
-  const { when } = registrations[0].options
-  assert.equal(when({ agent: root }), true)
-  assert.equal(when({ agent: sub }), false)
-  assert.equal(when({ agent: undefined }), true)
-  assert.equal(when({ agent: {} }), true, 'an unreadable header fails open')
-  assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /header unreadable/)
-  when({ agent: {} })
-  assert.equal(warnings.length, 1, 'the drift is reported once')
+  const broken = {}
+  const brokenSecond = {}
+  const presetScope = { presetId: 'default' }
+  const { inclusions, handlers, warnings, dispose } = mount({ agents: [root, sub] })
+  assert.equal(inclusions.length, 1)
+  const [registry] = inclusions
+  assert.equal(registry.get('suggest_next_actions')?.name, 'suggest_next_actions')
+  assert.deepEqual(registry.getAll().map((entry) => entry.name), ['suggest_next_actions'])
+  assert.equal(registry.get('suggest_next_actions', root)?.name, 'suggest_next_actions')
+  assert.deepEqual(registry.getAll(root).map((entry) => entry.name), ['suggest_next_actions'])
+  assert.equal(registry.get('suggest_next_actions', sub), undefined)
+  assert.deepEqual(registry.getAll(sub), [])
+  assert.equal(registry.get('suggest_next_actions', presetScope), undefined)
+  assert.deepEqual(registry.getAll(presetScope), [])
+  assert.equal(warnings.length, 0, 'non-agent scopes never trigger header-drift warnings')
+
+  handlers.get('agent/created')({ agent: broken })
+  assert.equal(registry.get('suggest_next_actions', broken)?.name, 'suggest_next_actions', 'an unreadable header fails open')
+  assert.equal(warnings.filter((line) => /header unreadable/.test(line)).length, 1)
+  handlers.get('agent/created')({ agent: brokenSecond })
+  assert.equal(registry.get('suggest_next_actions', brokenSecond)?.name, 'suggest_next_actions')
+  assert.equal(warnings.filter((line) => /header unreadable/.test(line)).length, 1, 'the drift is reported once')
+
+  handlers.get('agent/disposed')({ agent: root })
+  assert.equal(registry.get('suggest_next_actions', root), undefined)
+  dispose()
+  assert.equal(inclusions.length, 0)
 })
 
 test('apply installs the guidance once per ordinary live agent and disposes it', () => {
@@ -261,8 +279,9 @@ test('apply installs the guidance once per ordinary live agent and disposes it',
 test('a failed guidance install is reported and leaves the tool registered', () => {
   const broken = agent()
   broken.ctx.systemPrompt.section = () => { throw new Error('no sections') }
-  const { registrations, warnings } = mount({ agents: [broken] })
-  assert.equal(registrations.length, 1)
+  const { inclusions, warnings } = mount({ agents: [broken] })
+  assert.equal(inclusions.length, 1)
+  assert.equal(inclusions[0].get('suggest_next_actions', broken)?.name, 'suggest_next_actions')
   assert.deepEqual(warnings.length, 1)
   assert.match(warnings[0], /dsh-next-actions: guidance not installed: Error: no sections/)
 })
@@ -294,8 +313,8 @@ test('a missing logger still reports through the console', () => {
 
 test('disabled config registers neither tool nor guidance', () => {
   const root = agent()
-  const { registrations, handlers, warnings } = mount({ config: { enabled: false }, agents: [root] })
-  assert.equal(registrations.length, 0)
+  const { inclusions, handlers, warnings } = mount({ config: { enabled: false }, agents: [root] })
+  assert.equal(inclusions.length, 0)
   assert.equal(handlers.size, 0)
   assert.equal(root.sections.length, 0)
   assert.equal(warnings.length, 0)
