@@ -6,7 +6,8 @@ When there’s follow-up work, the plugin adds up to three suggested next action
 Click a suggestion to put the full instruction in your draft.
 Edit it or send it as is when you’re ready.
 
-![A reply with three suggested next actions at the bottom](assets/screen-card-en.svg)
+<picture> <source media="(prefers-color-scheme: dark)" srcset="assets/screen-card-en-dark.svg"> <img
+width="720" alt="A reply with three suggested next actions at the bottom" src="assets/screen-card-en.svg"> </picture>
 
 ## Install
 

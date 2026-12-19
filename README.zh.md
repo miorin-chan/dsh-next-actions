@@ -5,7 +5,8 @@
 有后续工作时，插件会在 DeepSeek Harness 的回复末尾附上至多三条下一步建议。
 点一条就把完整指令填进输入框，你可以编辑后再发，也可以原样发送。
 
-![回复末尾的三条下一步建议](assets/screen-card-zh.svg)
+<picture> <source media="(prefers-color-scheme: dark)" srcset="assets/screen-card-zh-dark.svg"> <img
+width="720" alt="回复末尾的三条下一步建议" src="assets/screen-card-zh.svg"> </picture>
 
 ## 安装
 
