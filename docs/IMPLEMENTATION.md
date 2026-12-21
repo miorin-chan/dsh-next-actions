@@ -17,6 +17,10 @@
 第 N 轮的卡片通过 `useChat` 的 `timeline.turnOrder` / `timeline.turns` 读第 N+1 轮的 `sent` 文本来判定“已使用”；
 同一次查找也决定折叠：找到回应的卡片默认折叠，手动切换只存在组件状态里。
 
+Client 在构建时内联 `@miorin/draft-match` 的 `compactText` 和 `lcsDiceAtLeast`，用于去空白、转小写和比较相似度。
+`usageOf` 先匹配连续整行，再按行和段落分别比较。
+短指令按 Unicode 码点计数，判定门槛见[产品设计](../DESIGN.md#体验)。
+
 事件归到哪一轮由引擎决定。同一个 Definition 服务页面里所有会话的 assembler，
 翻页加载旧历史（`prepend`）时还会对更早的事件重跑 `match`，所以 `match` 只看当前事件、不持有状态：
 卡片按调用 id（PTC 按根调用 id）、消息按消息 id 建 Context，轮次在 `start` 里从引擎解析好的 `match.location` 读取。

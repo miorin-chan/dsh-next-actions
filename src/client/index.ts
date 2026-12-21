@@ -28,6 +28,7 @@
  * 0.2.2-rc.5". Re-confirm them when DSH is upgraded.
  */
 
+import { compactText, lcsDiceAtLeast } from '@miorin/draft-match'
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
@@ -935,53 +936,31 @@ const EDITED_MIN_LENGTH = 4
 /** Order-aware similarity (Dice over the longest common subsequence) that counts as "sent with edits". */
 const EDITED_SIMILARITY = 0.6
 
-const squash = (value: string): string => value.replace(/\s+/g, '').toLowerCase()
-
-/** Characters of `left` kept in order in `right`. */
-function commonLength(left: readonly string[], right: readonly string[]): number {
-  let row = new Array<number>(right.length + 1).fill(0)
-  for (const character of left) {
-    const next: number[] = [0]
-    for (let index = 0; index < right.length; index += 1) {
-      next.push(character === right[index] ? row[index] + 1 : Math.max(row[index + 1], next[index]))
-    }
-    row = next
-  }
-  return row[right.length]
-}
-
-function similarity(target: readonly string[], text: readonly string[]): number {
-  // Dice cannot reach the threshold when lengths differ too much; skip the quadratic work.
-  if ((2 * Math.min(target.length, text.length)) / (target.length + text.length) < EDITED_SIMILARITY) return 0
-  return (2 * commonLength(target, text)) / (target.length + text.length)
-}
-
 /**
  * 'full' when whole consecutive lines of the sent text equal the prompt;
  * 'partial' when one line or paragraph keeps most of the prompt in order.
  */
 function usageOf(prompt: string, sent: string): Usage | null {
-  const target = Array.from(squash(prompt))
+  const target = compactText(prompt)
   if (target.length === 0) return null
   const lines = sent
     .split('\n')
-    .map(squash)
+    .map(compactText)
     .filter((line) => line !== '')
-  const joined = target.join('')
   for (let first = 0; first < lines.length; first += 1) {
     let run = ''
-    for (let last = first; last < lines.length && run.length < joined.length; last += 1) {
+    for (let last = first; last < lines.length && run.length < target.length; last += 1) {
       run += lines[last]
-      if (run === joined) return 'full'
+      if (run === target) return 'full'
     }
   }
-  if (target.length < EDITED_MIN_LENGTH) return null
+  if (Array.from(target).length < EDITED_MIN_LENGTH) return null
   const paragraphs = sent
     .split(/\n\s*\n/)
-    .map(squash)
+    .map(compactText)
     .filter((paragraph) => paragraph !== '')
   for (const candidate of new Set([...lines, ...paragraphs])) {
-    if (similarity(target, Array.from(candidate)) >= EDITED_SIMILARITY) return 'partial'
+    if (lcsDiceAtLeast(target, candidate, EDITED_SIMILARITY)) return 'partial'
   }
   return null
 }

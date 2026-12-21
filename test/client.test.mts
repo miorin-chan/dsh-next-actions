@@ -645,6 +645,14 @@ test('usageOf tells sent as-is, sent with edits, and unrelated apart', () => {
   assert.equal(usageOf('', 'anything'), null)
 })
 
+test('edited usage compares one paragraph at a time and includes the 0.6 boundary', () => {
+  assert.equal(usageOf('ABCDE', 'a b\ncxy'), 'partial', 'three common characters out of five')
+  assert.equal(usageOf('ABCDE', 'a b\ncxyz'), null, '6/11 falls below the threshold')
+  assert.equal(usageOf('ABCDE', 'a b\n\ncxy'), null, 'separate paragraphs cannot pool partial matches')
+  assert.equal(usageOf('📌 A B', '📌ab!'), null, 'three code points only count as-is')
+  assert.equal(usageOf('📌 A B', '📌\nab'), 'full')
+})
+
 test('regression: a prompt inside a longer line is not "sent as-is"', () => {
   assert.equal(usageOf('ok', 'Look okay?'), null)
   assert.equal(usageOf('ok', 'ok then'), null)

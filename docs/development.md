@@ -3,10 +3,12 @@
 ## 构建与测试
 
 在新检出的仓库根目录使用 Node.js 24 安装开发依赖并检查。
+源码构建通过 `link:` 使用工作区的 `../../packages/draft-match`，先构建该共享包，再安装插件依赖。
 `prepare` 会在安装依赖时构建插件。测试借助 Node.js 内置的 TypeScript 支持直接加载规范化源码。
 [规范化模块](../src/lib/normalize.ts)
 
 ```sh
+pnpm --dir ../../packages/draft-match install --frozen-lockfile
 pnpm install --frozen-lockfile
 npm run check
 ```
@@ -33,7 +35,7 @@ node tools/new-dsh-plugin/cli.mts --check plugins/dsh-next-actions
 本仓库使用包名 `@miorin/dsh-next-actions`。支持的 DSH 版本见包清单中的 `engines.dsh`。
 [包清单](../package.json)
 
-先在新检出的仓库根目录运行 `pnpm install --frozen-lockfile` 安装依赖并构建插件。
+先按[构建与测试](#构建与测试)安装依赖并构建插件。
 使用 Desktop 时，打开应用初始化 profile，再完全退出。
 使用 Web 时，将 `desktop` 换成你的 profile 名称。
 将下面示例中的路径替换为本地仓库的绝对路径。
@@ -61,7 +63,8 @@ dsh plugin --profile desktop add link:/path/to/dsh-next-actions
 
 ## 发布
 
-更新版本号和版本日志后，按[构建与测试](#构建与测试)准备仓库，再运行检查、打包预览并发布。
+独立仓库发布前，将 `@miorin/draft-match` 的本地链接换为已发布版本并更新锁文件，确保发布环境可以独立构建。
+更新版本号和版本日志后，安装依赖，再运行检查、打包预览并发布。
 [package.json](../package.json) · [版本日志](../CHANGELOG.md)
 
 ```sh
