@@ -71,7 +71,7 @@ Node.js 22.18 或更新版本直接运行 `.test.mts`。
 - `test/` 由 Node.js 运行。
   Host 测试导入构建后的 `index.js`，Client 与契约测试通过模拟的 `window.__ModuleLoader__` 加载构建后的 `client.js`。
 - 依赖 DSH 内部形状之处（事件 payload、slot 服务、Chat 快照切片、输入 facade）用局部结构类型收口，
-  使用处注明「internal shape, verified against 0.2.2-rc.5」，DSH 升级后重新确认。
+  使用处注明属于内部结构，DSH 升级后重新确认。
 - `locale/*.json` 存放 Plugin Manager 的本地化元数据；卡片自身文案在 `src/client/index.ts` 的本地化表里。
 
 ## 验证

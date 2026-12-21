@@ -32,8 +32,7 @@ node tools/new-dsh-plugin/cli.mts --check plugins/dsh-next-actions
 
 ## 本地安装
 
-本仓库使用包名 `@miorin/dsh-next-actions`。支持的 DSH 版本见包清单中的 `engines.dsh`。
-[包清单](../package.json)
+本仓库使用包名 `@miorin/dsh-next-actions`，配置见[包清单](../package.json)。
 
 先按[构建与测试](#构建与测试)安装依赖并构建插件。
 使用 Desktop 时，打开应用初始化 profile，再完全退出。
