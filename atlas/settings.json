@@ -5,6 +5,7 @@
     {
       "id": "enabled",
       "control": "switch",
+      "group": "@miorin/dsh-atlas-profile#input",
       "title": {
         "de": "Vorgeschlagene nächste Schritte",
         "en": "Suggested next actions",
