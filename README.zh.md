@@ -16,4 +16,4 @@ width="720" alt="回复末尾的三条下一步建议" src="assets/screen-card-z
 dsh plugin --profile desktop add @miorin/dsh-next-actions
 ```
 
-[操作示例与项目文档](docs/README.md) · [MIT 许可证](LICENSE) · [第三方署名](NOTICE)
+[操作示例与项目文档](docs/README.md) · [MIT 许可证](LICENSE) · [第三方署名](THIRD-PARTY-NOTICES.md)

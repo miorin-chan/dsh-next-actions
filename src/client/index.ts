@@ -1,3 +1,5 @@
+// Suggestion card and process-row styling adapted from DeepSeek Harness official action card.
+// Copyright (c) 2026 DeepSeek. MIT License, see ../../THIRD-PARTY-NOTICES.md.
 /**
  * Browser half of dsh-next-actions.
  *

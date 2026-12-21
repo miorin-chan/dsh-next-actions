@@ -17,4 +17,5 @@ Install from the DSH plugin marketplace or run the command below.
 dsh plugin --profile desktop add @miorin/dsh-next-actions
 ```
 
-[Usage examples and project docs](docs/README.md) · [MIT license](LICENSE) · [Third-party notices](NOTICE)
+[Usage examples and project docs](docs/README.md) · [MIT license](LICENSE) ·
+[Third-party notices](THIRD-PARTY-NOTICES.md)

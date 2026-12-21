@@ -54,7 +54,7 @@
     "AGENTS.local.md",
     "CHANGELOG.md",
     "LICENSE",
-    "NOTICE",
+    "THIRD-PARTY-NOTICES.md",
     "src",
     "scripts",
     "tsconfig.json",
