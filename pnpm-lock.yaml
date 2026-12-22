@@ -36,8 +36,8 @@ importers:
         specifier: 0.3.0-rc.4
         version: 0.3.0-rc.4(30435e8f17312d922a7ffa115a5f80a7)
       '@miorin/draft-match':
-        specifier: link:../../packages/draft-match
-        version: link:../../packages/draft-match
+        specifier: 0.1.0
+        version: 0.1.0
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.5
@@ -365,6 +365,10 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@miorin/draft-match@0.1.0':
+    resolution: {integrity: sha512-3ZalG6nWTLrE1oB4J/aKkmPpVVpu8tpaic43XA2+J9gcl1ukwqewVD8gytsCFLNZxQL2ax7kWxmqNvjDSRhQAQ==}
+    engines: {node: '>=22.18.0'}
+
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
@@ -627,6 +631,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@miorin/draft-match@0.1.0': {}
 
   '@standard-schema/spec@1.1.0': {}
 
