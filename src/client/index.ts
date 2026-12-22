@@ -278,7 +278,7 @@ const JA: LocaleDictOf<'nextActions'> = Object.freeze({
   'chip.recommended': 'おすすめ',
   'chip.danger': '確認が必要',
   'chip.sent': '送信済み',
-  'chip.edited': '編集して送信',
+  'chip.edited': '編集して送信済み',
   'chip.aria': '{label}：{prompt}',
   'chip.ariaMarked': '{label}（{marks}）：{prompt}',
   'list.separator': '、',
