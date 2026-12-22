@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Suggested next actions",
-    "description": "Shows 1–3 clickable next actions under replies, with one or two sentences of context. Clicking one fills the input; nothing is sent automatically.",
+    "description": "Adds up to three suggested next steps below a reply. Clicking one only fills the message field; nothing is sent for you.",
     "detail": "docs/DETAIL.md"
   }
 }

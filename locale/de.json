@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Vorgeschlagene nächste Schritte",
-    "description": "Zeigt 1–3 anklickbare nächste Schritte unter Antworten, mit ein bis zwei Sätzen Kontext. Ein Klick füllt nur das Eingabefeld; es wird nie automatisch gesendet."
+    "description": "Zeigt unter Antworten bis zu drei Vorschläge für den nächsten Schritt. Ein Klick füllt nur das Eingabefeld; gesendet wird nichts automatisch."
   }
 }
