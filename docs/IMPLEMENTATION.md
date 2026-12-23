@@ -30,3 +30,8 @@ Client 在构建时内联 `@miorin/draft-match` 的 `compactText` 和 `lcsDiceAt
 外部插件不能 require Harness Client 包，所以卡片样式按官方动作卡重写，类名用 `dshna-` 前缀；
 刚结束的回合用 CSS `grid-template-rows` 展开卡片，避免回答被一帧顶起；折叠行与卡片各占一行常驻在同一个网格里，
 收起与展开过渡行高，离开的一行在过渡结束后才退出可见性与焦点顺序，`prefers-reduced-motion` 下不做动画。
+
+历史卡片的收起点击挂在上下文行 `.dshna-head` 上，行内仍保留原生按钮承担键盘焦点与可访问名，
+因此整行不加 `role="button"`，避免嵌套交互控件。
+按钮的点击会冒泡到整行，两次调用写入同一个状态值。
+拖选文字松开时浏览器同样派发 `click`，处理函数发现选区落在这一行里就不收起。

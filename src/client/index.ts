@@ -17,6 +17,8 @@
  *   that message arrives the card folds to one summary row; the two states
  *   stay mounted, so a CSS grid-row transition animates folding and unfolding
  *   in both directions. Expanding or collapsing by hand lasts only for the mount.
+ *   An unfolded answered card collapses from its whole context row; the button
+ *   at the row's end stays as the keyboard and screen-reader control.
  * - A `tool.call.toolview` entry renders the one-line process row.
  *
  * External plugins must not require Harness Client packages, so the markup and
@@ -32,7 +34,7 @@
 
 import { compactText, lcsDiceAtLeast } from '@miorin/draft-match'
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactElement, ReactNode } from 'react'
+import type { MouseEvent, ReactElement, ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {
   ConversationContextReader,
@@ -106,6 +108,7 @@ const STYLES = `
 .dshna-mark { display: inline-block; vertical-align: -3px; margin-right: 6px; }
 .dshna-head { display: flex; align-items: flex-start; gap: 8px; }
 .dshna-head > .dshna-context { flex: 1; min-width: 0; }
+.dshna-head[data-collapsible] { cursor: pointer; }
 .dshna-toggle {
   flex: none;
   display: inline-flex;
@@ -122,7 +125,7 @@ const STYLES = `
   cursor: pointer;
 }
 @media (hover: hover) {
-  .dshna-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+  .dshna-head[data-collapsible]:hover .dshna-toggle { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
 }
     /* Collapsed card: one quiet row, like the process row, on the card's 4px offset. */
 .dshna-summary {
@@ -1045,6 +1048,12 @@ interface NextActionsCardProps {
   readonly t: TranslateNS<'nextActions'>
 }
 
+/** Whether the click ending on `element` finished a drag that selected some of its text. */
+function endsTextSelection(element: HTMLElement): boolean {
+  const selection = element.ownerDocument.getSelection()
+  return selection !== null && !selection.isCollapsed && selection.containsNode(element, true)
+}
+
 function NextActionsCard({
   turn,
   inputActions,
@@ -1087,6 +1096,10 @@ function NextActionsCard({
   const toggle = (): void => {
     toggledRef.current = true
     setExpandedChoice(!expanded)
+  }
+  const collapseFromRow = (event: MouseEvent<HTMLElement>): void => {
+    // The button's own click bubbles here too; both calls set the same state.
+    if (!endsTextSelection(event.currentTarget)) toggle()
   }
   const summary = summaryOf(suggestions, usages ?? [], t)
   const canWrite = typeof inputActions?.setDraft === 'function'
@@ -1181,7 +1194,11 @@ function NextActionsCard({
             { className: 'dshna-card', 'aria-label': t('card.title') },
             h(
               'div',
-              { className: 'dshna-head' },
+              {
+                className: 'dshna-head',
+                'data-collapsible': awaitingReply ? undefined : '',
+                onClick: awaitingReply ? undefined : collapseFromRow,
+              },
               h('p', { className: 'dshna-context' }, h(Mark), model?.context),
               // The current card has no collapse control: continuing the conversation folds it.
               awaitingReply

@@ -571,6 +571,7 @@ const chipsOf = (tree) => find(tree, (node) => node.props?.className === 'dshna-
 const cardOf = (tree) => find(tree, (node) => node.props?.className === 'dshna-card')[0]
 const summaryOf = (tree) => find(tree, (node) => node.props?.className === 'dshna-summary')[0]
 const toggleOf = (tree) => find(tree, (node) => node.props?.className === 'dshna-toggle')[0]
+const headOf = (tree) => find(tree, (node) => node.props?.className === 'dshna-head')[0]
 const foldedOf = (tree) => tree?.props?.['data-folded'] === ''
 const textOf = (node) => (typeof node === 'string' ? node : node === null || typeof node !== 'object' ? '' : node.children.map(textOf).join(''))
 
@@ -793,6 +794,53 @@ test('the summary row and the collapse control toggle the card and keep focus on
   assert.equal(foldedOf(renderCard({ ...options, draft: '草稿' })), true, 'other updates keep the choice')
 })
 
+/** Click the context row; `selected` names the element holding a text selection, if any. */
+function clickHead(tree, { selected = null } = {}) {
+  const selection = { isCollapsed: selected === null, containsNode: (node, partial) => partial && node.holds === selected }
+  const currentTarget = { holds: 'head', ownerDocument: { getSelection: () => selection } }
+  headOf(tree).props.onClick({ currentTarget })
+}
+
+test('clicking the context row collapses an answered card', () => {
+  const hooks = mount()
+  const options = { sent: '跑一下测试。', hooks }
+  const opened = openCard(options)
+  assert.equal(headOf(opened).props['data-collapsible'], '')
+  clickHead(opened)
+  assert.equal(foldedOf(renderCard(options)), true)
+  assert.equal(hooks.focused, 'dshna-summary')
+
+  clickHead(openCard(options), { selected: 'elsewhere' })
+  assert.equal(foldedOf(renderCard(options)), true, 'a selection outside the row does not block the click')
+})
+
+test('selecting context text keeps the card open, and the collapse button still works', () => {
+  const options = { sent: '跑一下测试。', hooks: mount() }
+  const opened = openCard(options)
+  clickHead(opened, { selected: 'head' })
+  assert.equal(foldedOf(renderCard(options)), false, 'a drag selecting context text keeps the card open')
+
+  // The button's click bubbles to the row, with or without a selection.
+  for (const selected of ['head', null]) {
+    const card = renderCard(options)
+    toggleOf(card).props.onClick()
+    clickHead(card, { selected })
+    assert.equal(foldedOf(renderCard(options)), true)
+    openCard(options)
+  }
+})
+
+test('only the context row of an answered card is clickable', () => {
+  const current = renderCard()
+  assert.equal(headOf(current).props.onClick, undefined, 'the current card never collapses by hand')
+  assert.equal(headOf(current).props['data-collapsible'], undefined)
+
+  const answered = openCard({ sent: '跑一下测试。' })
+  assert.equal(cardOf(answered).props.onClick, undefined)
+  const chips = find(answered, (node) => node.props?.className === 'dshna-chips')[0]
+  assert.equal(chips.props.onClick, undefined, 'a near miss between suggestions keeps the card open')
+})
+
 test('regression: the current card folds once its reply arrives, without moving focus', () => {
   const hooks = mount()
   const current = renderCard({ hooks })
@@ -838,7 +886,7 @@ test('hover styles are guarded by @media (hover: hover)', () => {
   })
   assert.equal(hoverBlocks.length > 0, true, 'expected at least one @media (hover: hover) block')
   const guarded = hoverBlocks.join('\n')
-  for (const selector of ['.dshna-toggle:hover', '.dshna-summary:hover', '.dshna-chip:hover:not(:disabled)']) {
+  for (const selector of ['.dshna-head[data-collapsible]:hover .dshna-toggle', '.dshna-summary:hover', '.dshna-chip:hover:not(:disabled)']) {
     assert.equal(guarded.includes(selector), true, `${selector} must be inside @media (hover: hover)`)
   }
   assert.equal(withoutHoverMedia.includes(':hover'), false, 'no :hover rule may appear outside @media (hover: hover)')
