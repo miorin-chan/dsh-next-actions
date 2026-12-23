@@ -1,147 +1,55 @@
 # AGENTS.local
 
-本文件补充 [AGENTS.md](AGENTS.md)，记录 dsh-next-actions 的项目约定。
-与通用规则冲突时以本文件为准。项目文档入口见 [docs/README.md](docs/README.md)。
+Project rules for this DSH plugin bundle.
+This file supplements [AGENTS.md](AGENTS.md) and takes precedence where the two conflict.
+Inside `default-workspace`, shared plugin development, UI, Atlas, and release rules live
+in the workspace root's `AGENTS.local.md` and `.agents/skills/`; keep only rules specific to this bundle here.
 
-## 项目入口
+## Scope
 
-产品设计入口见[产品设计](DESIGN.md)（修改产品行为前先阅读它，涵盖用户问题、理念、体验与可观察成功标准）；
-模块职责与渲染机制见[实现说明](docs/IMPLEMENTATION.md)；安装与基本用法见[插件 README](README.md)。
-项目以极简为原则：新增机制前先确认它服务于「看一眼 → 点一下 → 在输入框里改」这条核心路径。
+Keep this plugin minimal: before adding a mechanism, confirm that it serves the core path
+of a glance, a click, and an edit in the composer.
+When the implementation falls short of the product design, record the gap and propose a fix;
+changing a product goal needs user authorization.
 
-文档中的命令、参数和示例应与实际脚本一致。
+## Documentation and locales
 
-## 语言与术语
+- Keep `README.md` (English) and `README.zh.md` (Chinese) for users; read [DESIGN.md](DESIGN.md)
+  before changing product behavior, and index implementation notes and verification records
+  in [docs/README.md](docs/README.md).
+- Maintain all eight locales (`en`, `zh`, `ja`, `de`, `es`, `fr`, `pt`, `ru`) together
+  across `locale/*.json` and runtime labels.
+- Keep the plugin page to a short `meta.description` plus one image and a guide link in `docs/DETAIL.md` (English)
+  and `docs/DETAIL.zh.md` (Chinese); other locales fall back to English.
+- Write design and development documents in Chinese.
+  Module roles and rendering are in the [implementation notes](docs/IMPLEMENTATION.md); installation, build,
+  test, release, and pending UI checks are in the [development guide](docs/development.md).
 
-与用户使用当前对话的语言交流。
-用户文档以英文为主：`README.md` 为英文，`README.zh.md` 为中文；`DESIGN.md`、`CHANGELOG.md` 等开发文档沿用中文。
-代码标识符使用英文；技术术语保留准确、可检索的写法。
-新增界面文案通过本地化资源提供，并同步维护 DSH 支持的全部语言（zh、en、ja、es、fr、de、ru、pt）。
+## Structure and boundaries
 
-## 复用 DSH 原生界面
+- Keep this bundle independently installable and toggleable,
+  using supported DSH plugin APIs only (do not modify DSH or patch its internals).
+  Keep the factory side-effect-free and release resources in `apply` via `ctx.effect` or `ctx.on`.
+- Source lives under `src/` (`host/`, `client/`, `lib/`); `index.js`, `client.js`,
+  `lib/`, and compiled `scripts/*.mjs` are build outputs ignored by Git.
+- The build inlines `src/lib/normalize.ts` into the Host bundle and adds the `window.__ModuleLoader__` envelope;
+  the client source exports only `inject` and `apply`.
+- Import DSH packages as types only; the artifacts have no `@deepseek-ai/*` runtime dependency.
+- Normalization tests import `src/lib/normalize.ts` directly; Host, Client, and contract tests load the built artifacts.
+- Confine dependencies on DSH-internal shapes (event payloads, slot services, Chat snapshot slices,
+  and the input facade) to local structural types, mark them as internal where they are used,
+  and recheck them after a DSH upgrade.
+- Name things by what callers care about: one meaning per word within a module,
+  the same word for the same meaning across modules, and transitional states after the event they wait for.
+  Keep the original spelling of external protocol fields and terms.
 
-- 优先复用 DSH 原生组件、行为、主题 token 和同类界面布局，以减少自写代码和维护成本。
-- 当前版本有受支持的运行时入口且性能可接受时，优先通过公开插槽、
-  组件工厂或宿主提供的可加载模块动态复用，让宿主提供组件实现。
-  只有现有组件和扩展点无法满足需求时，才补足必要的插件实现。
-- 静态引入或打包官方代码或资源时，在引用处标注上游包名、版本或提交、源码路径及符号名，便于升级时回看和同步，
-  并保留适用的许可证与署名。
+## Build, check, and format
 
-## 工作原则
-
-- 常见操作按钮优先使用易识别的图标，仅在图标无法明确表达操作含义时使用可见文字。
-- 编写插件时，除非有特殊说明，否则使用 TypeScript。
-  复用与目标 DSH 版本匹配的官方类型，在接口、配置和事件中保留类型信息，对未知输入先校验再收窄，并同步维护类型依赖。
-- 新实现只使用 DSH 支持的插件 API 和扩展点。
-  禁止修改 DSH 源码或安装产物，也禁止用全局猴子补丁或覆写内部实现绕过边界。
-  扩展点不足时说明缺口，并将实现限制在插件能力内。
-- 从用户目标和相关设计出发，先理解变更需要回答的问题，再选择实现方式。
-- 从重复案例中提炼共享规则，让抽象简化后续决策。
-  陈述发现时区分观察证据与推断。
-- 替换设计时，同步更新调用方并移除被替代的路径。
-  兼容层需要明确的兼容需求、适用范围和退出条件。
-- 将外部输入尽早归一化为明确的领域结构。
-  状态、消息和错误使用稳定字段与明确语义，字符串用于文本本身。
-- 优先复用项目已有的领域逻辑与控件。
-  保留必要的顺序状态；采用变换、映射或归约时，以清晰度和性能为依据。
-- 保留用户编辑，围绕当前任务修改。
-  发现实现与愿景有差距时，记录差距并提出方案；产品目标的调整遵循用户授权。
-
-## 命名
-
-名称表达调用方关心的意义：
-
-- 值按其识别的对象或承担的职责命名。
-- 同一模块内，一个词保持一个含义；相同语义跨模块沿用相同词汇。
-- 区分对象自身的类别与特定使用方赋予的角色。
-- 过渡状态按其等待完成的事件命名，使生命周期可读。
-- 专业术语及其他外部协议的字段和术语保持原有拼写。
-
-## 结构
-
-`npm run build:tools` 从 `scripts/` 下的 `.mts` 生成同路径 `.mjs`，Git 跟踪 TypeScript 源码。
-Node.js 22.18 或更新版本直接运行 `.test.mts`。
-
-- `src/host/index.ts` 是 Host 半的源码，`node scripts/build.mjs` 由此生成 `index.js`。
-  构建将 `src/lib/normalize.ts` 内联进 Host bundle，规范化测试直接导入这份 TypeScript 源码。
-- `src/client/index.ts` 是 Client 半的源码，同一个构建生成 `client.js`。
-  构建负责 `window.__ModuleLoader__` 信封，源码只导出 `inject` 与 `apply`。
-- `tsconfig.json`、`scripts/build.mts`、`scripts/sync-types.mts` 是 TypeScript 基座，
-  模板来自工作区 `tools/dsh-plugin-ts/`；类型只以 `import type` 出现，产物里没有 `@deepseek-ai/*` 运行时依赖。
-- `test/` 由 Node.js 运行。
-  Host 测试导入构建后的 `index.js`，Client 与契约测试通过模拟的 `window.__ModuleLoader__` 加载构建后的 `client.js`。
-- 依赖 DSH 内部形状之处（事件 payload、slot 服务、Chat 快照切片、输入 facade）用局部结构类型收口，
-  使用处注明属于内部结构，DSH 升级后重新确认。
-- `locale/*.json` 存放 Plugin Manager 的本地化元数据；卡片自身文案在 `src/client/index.ts` 的本地化表里。
-
-## 验证
-
-迭代时先运行受影响的测试。运行时代码变更完成后执行项目的完整检查，发行前检查打包。
-构建、类型同步、骨架检查及隔离安装验证的命令见[开发与发布](docs/development.md)。
-
-行为或校验变更同时覆盖有效输入与对应的拒绝、缺失或冲突情形。
-断言具体结果及关键状态，将问题复现保留为回归测试。
-
-界面变更通过运行中的 DSH Web 界面验证；可用时优先查看实际页面，检查常用操作、键盘焦点、窗口尺寸和状态恢复。
-报告中明确区分夹具测试与实机观察，并说明实际执行的检查。
-
-验证操作保持范围明确；交互检查结束后恢复临时状态和测试视口。
-开发源码、profile 的 `link:` 安装副本与运行中的应用分开管理。
-
-## 文档职责
-
-每条长期规则拥有一个明确的归属位置，其他文档通过简短引用连接。
-移动或合并内容时，同步更新链接、示例和相关说明，删除重复段落。
-
-双语插件 README 介绍用途、安装与基本操作。
-[产品设计](DESIGN.md)记录用户问题、理念、预期体验与可观察的成功标准（只描述目标，不标已实现或已通过）。
-实现机制见[实现说明](docs/IMPLEMENTATION.md)；本地安装、构建、测试、
-发布流程和待实机确认项见[开发与发布](docs/development.md)。
-版本日志记录实现变化，测试记录保存观察与证据；进度、排期与调试记录留在任务记录，
-任务收尾前将已确认的产品决定写回[产品设计](DESIGN.md)并在任务记录中留链接。
-
-## 文档写作
-
-- 先交代动机与问题，再引入概念和机制；说明每个机制回答什么问题。
-- 每段集中回答一个问题，通过理由、机制、证据或结果展开。
-  问题改变时另起一段。
-- 独立事项使用列表，并列维度使用表格；段落之间保留必要的推理衔接。
-- 使用具体主语、直接动词和明确操作。
-  压缩文字时保留连接技术事实的解释。
-- 用语专业简练，优先正向陈述目标与选择。
-  摒弃预设质疑、反复自证和无关免责；使用“不是”等否定表达前，确认它确实澄清了关键区别。
-- 纯文字修订保持技术含义、示例和既定术语一致。
-  完成后通读全文，检查概念引入顺序、论证推进和重复内容。
-- Markdown 按语义分段，换行尊重句子与短语边界，保留代码块和结构。
-- 插件详情页要整体短、每项一眼能懂。
-  只展示用户当下需要知道或操作的内容，细节按需展开。
-
-## 版本管理
-
-大版本的升级时机由用户决定。助手可以提出升级建议及理由，经用户明确同意后再调整主版本号。
-常规迭代沿用当前大版本。
-
-## 提交信息
-
-执行提交时使用 `prefix: lowercase description`，单行、英文、末尾无句号，直接说明变更。
-
-| 前缀 | 用途 |
-| --- | --- |
-| `feat` | 新的用户可见能力 |
-| `incr` | 修复、打磨、调优或小幅功能改进 |
-| `sisy` | 行为保持一致的机械修改或内部重构 |
-| `vibe` | 探索性或原型工作 |
-| `repo` | 仓库维护、依赖、迁移或目录整理 |
-| `docs` | 文档与注释修改 |
-| `test` | 独立的测试修改 |
-
-## 骨架与 Markdown
-
-- 保持插件可以独立安装、启用与停用。
-  Git 忽略生成的 `index.js` 和 `client.js`，npm 发布包仍包含这两个入口。
-  保留现有的 `test/`。
-- 重排修改过的英文 Markdown 时，在项目根目录运行 `docs/scripts/reflow md <path>`。
-  命令需要 Python 3.11 或更新版本。
-- 在项目根运行 `prek install`，之后提交时会自动重排暂存的 Markdown。
-- 在 DSH 沙箱内提交时，用 `PREK_HOME="${TMPDIR:?}/prek-dsh" git commit -m "<commit message>"`，
-  让 reflow 钩子照常运行，并把 `prek` 的缓存和日志写到可写的临时目录。
+- Run `pnpm install --frozen-lockfile` on checkout.
+  Run `npm test`, `npm run check`, and `npm pack --dry-run --json` to verify.
+- For UI changes, check common actions, keyboard focus, window sizes, and state recovery in a running DSH Web,
+  and restore temporary state and test viewports afterwards.
+- Keep the development source, the profile’s `link:` installation, and the running app separate.
+- Format edited Markdown with `docs/scripts/reflow md <path>`, and run `prek install` once
+  after cloning, because Git does not copy hooks (in the DSH sandbox,
+  commit with `PREK_HOME="${TMPDIR:?}/prek-dsh" git commit -m "..."`).

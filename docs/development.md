@@ -17,7 +17,7 @@ npm run check
 Git 忽略这两个产物，npm 发布包包含它们。修改源码后可用 `npm run build` 更新产物。
 [Host 源码](../src/host/index.ts) · [Client 源码](../src/client/index.ts)
 
-源码与产物的目录结构详见[项目约定](../AGENTS.local.md#结构)。
+源码与产物的目录结构详见[项目约定](../AGENTS.local.md#structure-and-boundaries)。
 宣传片源码、封面和渲染脚本位于仓库的 `assets/promo/`，成片由脚本在本地生成。
 
 `npm run check` 依次运行 `node --test`、`tsc -p tsconfig.json`、
