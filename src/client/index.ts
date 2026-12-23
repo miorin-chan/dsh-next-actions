@@ -125,7 +125,9 @@ const STYLES = `
   cursor: pointer;
 }
 @media (hover: hover) {
-  .dshna-head[data-collapsible]:hover .dshna-toggle { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+  /* The row only strengthens the chevron color, like the collapsed row; the fill means the pointer is on the button. */
+  .dshna-head[data-collapsible]:hover .dshna-toggle { color: var(--dsw-alias-label-secondary); }
+  .dshna-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); }
 }
     /* Collapsed card: one quiet row, like the process row, on the card's 4px offset. */
 .dshna-summary {

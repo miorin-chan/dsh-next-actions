@@ -886,7 +886,7 @@ test('hover styles are guarded by @media (hover: hover)', () => {
   })
   assert.equal(hoverBlocks.length > 0, true, 'expected at least one @media (hover: hover) block')
   const guarded = hoverBlocks.join('\n')
-  for (const selector of ['.dshna-head[data-collapsible]:hover .dshna-toggle', '.dshna-summary:hover', '.dshna-chip:hover:not(:disabled)']) {
+  for (const selector of ['.dshna-head[data-collapsible]:hover .dshna-toggle', '.dshna-toggle:hover', '.dshna-summary:hover', '.dshna-chip:hover:not(:disabled)']) {
     assert.equal(guarded.includes(selector), true, `${selector} must be inside @media (hover: hover)`)
   }
   assert.equal(withoutHoverMedia.includes(':hover'), false, 'no :hover rule may appear outside @media (hover: hover)')
@@ -894,6 +894,12 @@ test('hover styles are guarded by @media (hover: hover)', () => {
     styles.indexOf('.dshna-chip:hover:not(:disabled)') < styles.indexOf('.dshna-chip:active:not(:disabled)'),
     ':active rule must remain after :hover rule',
   )
+})
+
+test('regression: only the button itself fills on hover, not the row around it', () => {
+  const rule = (selector) => styles.split('\n').find((line) => line.trim().startsWith(`${selector} {`))
+  assert.match(rule('.dshna-toggle:hover'), /\bbackground: var\(--dsw-alias-interactive-bg-hover\)/)
+  assert.doesNotMatch(rule('.dshna-head[data-collapsible]:hover .dshna-toggle'), /\bbackground\b/)
 })
 
 test('plugin ctx.effect teardown clears sharedCtx without clobbering a newer apply', () => {
