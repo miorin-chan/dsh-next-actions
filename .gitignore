@@ -21,7 +21,6 @@ Thumbs.db
 tmp/
 scratch/
 *.local.*
-!/AGENTS.local.md
 
 # rendered promo video (regenerate with assets/promo/render-video.sh)
 assets/promo/*.mp4
@@ -29,3 +28,7 @@ assets/promo/*.mp4
 # Compiled tooling
 /scripts/build.mjs
 /scripts/sync-types.mjs
+
+# Uncommitted local instruction overrides
+/AGENTS.local.md
+/CLAUDE.local.md
