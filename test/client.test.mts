@@ -1,52 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import {
+  assertEightLocaleParity,
+  createObservableSource,
+  createTestContext,
+  installDomEnvironment,
+  loadClientBundle,
+} from '@miorin/dsh-plugin-test-kit'
 
 const TOOL = 'suggest_next_actions'
-let cardMemo
-let cardHooks
+const CLIENT_BUNDLE_URL = new URL('../client.js', import.meta.url)
 
-function slotOf(create) {
-  const index = cardHooks.cursor++
-  if (!(index in cardHooks.slots)) cardHooks.slots[index] = create()
-  return cardHooks.slots[index]
-}
-
-/** Load client.js with a stub module loader and a tree-building React stub. */
 function loadBundle() {
-  let bundle
-  new Function('window', readFileSync(new URL('../client.js', import.meta.url), 'utf8'))({
-    __ModuleLoader__: { load: (value) => { bundle = value } },
-  })
-  const react = {
-    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat() }),
-    // Refs, state and effects live in per-mount slots, called in render order.
-    useRef: (current) => slotOf(() => ({ current })),
-    useState: (initial) => {
-      const cell = slotOf(() => ({ value: initial }))
-      return [cell.value, (value) => { cell.value = value }]
-    },
-    useEffect: (effect, deps) => {
-      const cell = slotOf(() => ({}))
-      if (cell.deps === undefined || deps.some((dep, index) => !Object.is(dep, cell.deps[index]))) {
-        cell.deps = deps
-        cardHooks.effects.push(effect)
-      }
-    },
-    useMemo: (compute, deps) => {
-      if (cardMemo.deps?.length !== deps.length || deps.some((dep, index) => !Object.is(dep, cardMemo.deps[index]))) {
-        Object.assign(cardMemo, { deps, value: compute() })
-      }
-      return cardMemo.value
-    },
-  }
-  return bundle.factory((name) => {
-    if (name === 'react') return react
-    throw new Error(`unexpected require(${name})`)
-  })
+  return loadClientBundle(CLIENT_BUNDLE_URL, { expectedId: '@miorin/dsh-next-actions' })
 }
 
-const plugin = loadBundle()
+const loaded = loadBundle()
+const plugin = loaded.plugin
 const { cardDefinition, sentDefinition, modelOf, fillMode, fill, separatorFor, joinsWithoutSpace, rowState, usageOf, nextSent, tailOrder, styles } = plugin.__test
 const rule = (selector) => new RegExp(`${selector.replace('.', '\\.')} \\{([^}]*)\\}`).exec(styles)?.[1] ?? ''
 
@@ -427,166 +397,237 @@ test('fill appends with setDraft when the editor refuses or lacks insertText, an
   assert.equal(warnings[2][1].message, 'editor gone')
 })
 
-/** One mounted card: hook slots, pending effects and the last focused control. */
-const mount = () => ({ slots: [], cursor: 0, effects: [], focused: undefined })
-
-/**
- * Render turn 1's card. `sent: null` leaves the card awaiting a reply (no
- * later human turn); a string is turn 2's first human message. Rendering with
- * the same `hooks` again is a re-render of the same mount.
- */
-function renderCard({ sent = null, end = true, closing = true, subagent = false, model = buildModel(), inputActions = actions(), draft = '', occurrences = [], lang = 'zh', memo = {}, hooks = mount() } = {}) {
-  const Card = cardComponent()
-  const messages = locales[lang]
-  const data = new Map([['next-actions', { model }], ['turn-tail', { closing: closing ? {} : undefined }]])
-  const later = sent === null ? [] : [[2, { data: new Map([['next-actions-sent', { text: sent }]]) }]]
-  cardMemo = memo
-  cardHooks = Object.assign(hooks, { cursor: 0 })
-  const endInfo = typeof end === 'number' ? { time: end } : end ? {} : undefined
-  const tree = Card({
-    turn: { turn: 1, end: endInfo, data },
-    inputActions,
-    useInput: (select) => select({ draft, occurrences }),
-    useChat: (select) => select({
-      timeline: { turnOrder: [1, ...later.map(([turn]) => turn)], turns: new Map(later) },
-    }),
-    useSession: (select) => select({ subagent }),
-    sessionId: 's',
-    // Same `{name}` interpolation as DSH's locale `t`.
-    t: (key, params = {}) => (messages[key] ?? key).replace(/\{(\w+)\}/g, (whole, name) => params[name] ?? whole),
-  })
-  // Commit: attach refs to focusable stand-ins, then run the effects.
-  for (const node of find(tree, (candidate) => candidate.props?.ref !== undefined)) {
-    node.props.ref.current = { focus: () => { hooks.focused = node.props.className } }
-  }
-  hooks.effects.splice(0).forEach((effect) => effect())
-  return tree
-}
-
-/** Render an answered card and expand it with its summary row, as a click would. */
-function openCard(options) {
-  const hooks = options.hooks ?? mount()
-  summaryOf(renderCard({ ...options, hooks })).props.onClick()
-  return renderCard({ ...options, hooks })
-}
-
 function buildModel() {
   return modelOf({ shown: true, ...args })
 }
 
-let Card
-let locales
-let tailOptions
-function cardComponent() {
-  if (Card !== undefined) return Card
-  const slots = []
-  const ctx = {
-    effect: (fn) => fn(),
-    locale: { register: (_ns, tables) => { locales = tables; return () => {} } },
-    uiConversation: { events: { register: () => () => {} } },
-    slots: { inject: (_name, fn) => fn(), register: (options, component) => slots.push({ options, component }) },
+function makeTimelineSnapshot(sent) {
+  const later = sent === null || sent === undefined
+    ? []
+    : [[2, { data: new Map([['next-actions-sent', { text: sent }]]) }]]
+  return {
+    timeline: { turnOrder: [1, ...later.map(([turn]) => turn)], turns: new Map(later) },
   }
-  globalThis.document = { createElement: () => ({ dataset: {}, remove() {} }), head: { appendChild() {} } }
+}
+
+const testEnvs = new WeakMap()
+
+function useTestEnv(t) {
+  let env = testEnvs.get(t)
+  if (env === undefined) {
+    const dom = installDomEnvironment({ fromUrl: import.meta.url })
+    const cleanups = []
+    env = { dom, cleanups }
+    testEnvs.set(t, env)
+    t.after(() => {
+      try {
+        for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+      } finally {
+        testEnvs.delete(t)
+        dom.restore()
+      }
+    })
+  }
+  return env
+}
+
+function applyPlugin(t, { lang = 'zh', services } = {}) {
+  const { dom, cleanups } = useTestEnv(t)
+  const ctx = createTestContext({
+    activeLocale: lang,
+    services: {
+      uiConversation: { events: { register: () => () => {} } },
+      ...services,
+    },
+  })
   plugin.apply(ctx)
-  delete globalThis.document
-  const tail = slots.find((slot) => slot.options.name === 'conversation.chat.turnTail')
-  Card = tail.component
-  tailOptions = tail.options
-  return Card
+  const tail = ctx.slots.require('conversation.chat.turnTail')
+  const locales = ctx.locale.getNamespace('nextActions')
+  cleanups.push(() => {
+    ctx.disposeSync()
+    ctx.assertClean()
+  })
+  return { dom, ctx, tail, locales }
 }
 
-const find = (node, predicate, found = []) => {
-  if (node === null || typeof node !== 'object') return found
-  if (predicate(node)) found.push(node)
-  for (const child of node.children ?? []) find(child, predicate, found)
-  return found
+function mountCard(t, initial = {}) {
+  const { dom, cleanups } = useTestEnv(t)
+  const ctx = createTestContext({
+    activeLocale: initial.lang ?? 'zh',
+    services: { uiConversation: { events: { register: () => () => {} } } },
+  })
+  plugin.apply(ctx)
+  const entry = ctx.slots.require('conversation.chat.turnTail')
+  const locales = ctx.locale.getNamespace('nextActions')
+  const roots = loaded.createRootManager()
+  const react = loaded.react
+  const inputSource = createObservableSource({
+    draft: initial.draft ?? '',
+    occurrences: initial.occurrences ?? [],
+  })
+  const chatSource = createObservableSource(makeTimelineSnapshot(initial.sent ?? null))
+  const sessionSource = createObservableSource({ subagent: initial.subagent ?? false })
+  const useInput = (select) => react.useSyncExternalStore(inputSource.subscribe, () => select(inputSource.getSnapshot()))
+  const useChat = (select) => react.useSyncExternalStore(chatSource.subscribe, () => select(chatSource.getSnapshot()))
+  const useSession = (select) => react.useSyncExternalStore(sessionSource.subscribe, () => select(sessionSource.getSnapshot()))
+
+  const buildOwnerProps = (opts) => {
+    const model = opts.model === undefined ? buildModel() : opts.model
+    const closing = opts.closing ?? true
+    const end = opts.end ?? true
+    const endInfo = typeof end === 'number' ? { time: end } : end ? {} : undefined
+    const data = new Map([['next-actions', { model }], ['turn-tail', { closing: closing ? {} : undefined }]])
+    return {
+      turn: { turn: 1, end: endInfo, data },
+      inputActions: opts.inputActions === undefined ? actions() : opts.inputActions,
+      useInput,
+      useChat,
+      useSession,
+      sessionId: 's',
+    }
+  }
+
+  let current = { ...initial }
+  const ownerSource = createObservableSource(buildOwnerProps(current))
+  function CardHost() {
+    const ownerProps = react.useSyncExternalStore(ownerSource.subscribe, ownerSource.getSnapshot)
+    const localeSnapshot = react.useSyncExternalStore(ctx.locale.subscribe, ctx.locale.getSnapshot)
+    void localeSnapshot.revision
+    return react.createElement(entry.component, { ...ownerProps, t: ctx.locale.bind('nextActions') })
+  }
+  const mounted = roots.mount(react.createElement(CardHost))
+  cleanups.push(() => {
+    roots.unmountAll()
+    ctx.disposeSync()
+    ctx.assertClean()
+  })
+
+  const update = (next = {}) => {
+    current = { ...current, ...next }
+    roots.act(() => {
+      if ('lang' in next && next.lang !== undefined) ctx.locale.setLocale(next.lang)
+      if ('draft' in next || 'occurrences' in next) {
+        inputSource.set({ draft: current.draft ?? '', occurrences: current.occurrences ?? [] })
+      }
+      if ('sent' in next) chatSource.set(makeTimelineSnapshot(current.sent ?? null))
+      if ('subagent' in next) sessionSource.set({ subagent: current.subagent ?? false })
+      if ('model' in next || 'end' in next || 'closing' in next || 'inputActions' in next) {
+        ownerSource.set(buildOwnerProps(current))
+      }
+    })
+  }
+
+  const open = () => {
+    const summary = summaryOf(mounted.container)
+    assert.ok(summary)
+    roots.act(() => { summary.click() })
+  }
+
+  return { dom, ctx, locales, container: mounted.container, act: roots.act, update, open }
 }
 
-test('tail card registers after shipped and common content cards', () => {
-  cardComponent()
-  assert.equal(tailOptions.order, tailOrder)
+const rootOf = (container) => container.firstElementChild
+const chipsOf = (container) => [...container.querySelectorAll('.dshna-chip')]
+const cardOf = (container) => container.querySelector('.dshna-card')
+const summaryOf = (container) => container.querySelector('.dshna-summary')
+const toggleOf = (container) => container.querySelector('.dshna-toggle')
+const headOf = (container) => container.querySelector('.dshna-head')
+const foldedOf = (container) => rootOf(container)?.hasAttribute('data-folded') === true
+const textOf = (node) => node?.textContent ?? ''
+const iconKindOf = (node) => {
+  const svg = node?.querySelector('svg')
+  if (!svg) return null
+  const cls = svg.getAttribute('class')
+  if (cls === 'dshna-spark') return 'spark'
+  if (cls === 'dshna-warn') return 'warn'
+  if (cls === 'dshna-used') {
+    const d = svg.querySelector('path')?.getAttribute('d') ?? ''
+    if (d.startsWith('M3.5 8.5')) return 'check'
+    if (d.startsWith('M10.5 3')) return 'edited'
+  }
+  return cls
+}
+
+test('tail card registers after shipped and common content cards', (t) => {
+  const { tail } = applyPlugin(t)
+  assert.equal(tail.options.order, tailOrder)
   // File-change and plan cards use 0, schedule uses 20, visualize uses 100;
   // the message action row sits outside this slot and always follows it.
   assert.ok(tailOrder > 100, `tail order ${tailOrder} must exceed every content card`)
 })
 
-test('card renders context and one chip per suggestion on an ended turn', () => {
-  const tree = renderCard()
-  assert.equal(foldedOf(tree), false)
-  assert.equal(cardOf(tree).props['aria-label'], '下一步建议')
-  const chips = find(tree, (node) => node.props?.className === 'dshna-chip')
+test('card renders context and one chip per suggestion on an ended turn', (t) => {
+  const { container } = mountCard(t)
+  assert.equal(foldedOf(container), false)
+  assert.equal(cardOf(container)?.getAttribute('aria-label'), '下一步建议')
+  const chips = chipsOf(container)
   assert.equal(chips.length, 2)
-  assert.equal(chips[0].props.title, '跑一下测试。')
-  assert.equal(chips[0].props['aria-label'], '跑测试：跑一下测试。')
-  assert.equal(chips[1].props['aria-label'], '推送（需确认）：git push --force')
-  assert.equal(chips[0].props.disabled, false)
+  assert.equal(chips[0].getAttribute('title'), '跑一下测试。')
+  assert.equal(chips[0].getAttribute('aria-label'), '跑测试：跑一下测试。')
+  assert.equal(chips[1].getAttribute('aria-label'), '推送（需确认）：git push --force')
+  assert.equal(chips[0].disabled, false)
 })
 
-test('card is hidden for unfinished turns, subagents and missing models', () => {
-  assert.equal(renderCard({ end: false }), null)
-  assert.equal(renderCard({ closing: false }), null)
-  assert.equal(renderCard({ subagent: true }), null)
-  assert.equal(renderCard({ model: null }), null)
+test('card is hidden for unfinished turns, subagents and missing models', (t) => {
+  assert.ok(!rootOf(mountCard(t, { end: false }).container))
+  assert.ok(!rootOf(mountCard(t, { closing: false }).container))
+  assert.ok(!rootOf(mountCard(t, { subagent: true }).container))
+  assert.ok(!rootOf(mountCard(t, { model: null }).container))
 })
 
-test('chips are disabled without input actions and a click fills the draft', () => {
-  const disabled = find(renderCard({ inputActions: null }), (node) => node.props?.className === 'dshna-chip')
-  assert.equal(disabled[0].props.disabled, true)
+test('chips are disabled without input actions and a click fills the draft', (t) => {
+  const disabled = chipsOf(mountCard(t, { inputActions: null }).container)
+  assert.equal(disabled[0].disabled, true)
   const input = actions()
-  const chips = find(renderCard({ inputActions: input }), (node) => node.props?.className === 'dshna-chip')
-  chips[0].props.onClick()
+  const chips = chipsOf(mountCard(t, { inputActions: input }).container)
+  chips[0].click()
   assert.deepEqual(input.calls, [['setDraft', '跑一下测试。']])
 })
 
-test('a click after a space joins the same paragraph through the card', () => {
-  const hooks = mount()
+test('a click after a space joins the same paragraph through the card', (t) => {
   const model = modelOf({ shown: true, context: 'c', suggestions: [
     { label: '看日志', prompt: '先看日志。' },
     { label: '跑测试', prompt: '跑一下测试。' },
   ] })
   const input = actions({ insertion: { start: 6, end: 6, draftRev: 7 } })
-  chipsOf(renderCard({ inputActions: input, model, hooks }))[0].props.onClick()
-  chipsOf(renderCard({ inputActions: input, model, draft: '先看日志。 ', hooks }))[1].props.onClick()
+  const card = mountCard(t, { inputActions: input, model })
+  chipsOf(card.container)[0].click()
+  card.update({ draft: '先看日志。 ' })
+  chipsOf(card.container)[1].click()
   assert.deepEqual(input.calls, [
     ['setDraft', '先看日志。'],
     ['setDraft', '先看日志。跑一下测试。'],
   ])
 })
 
-test('after the signal a click without whitespace appends with a blank line', () => {
-  const hooks = mount()
+test('after the signal a click without whitespace appends with a blank line', (t) => {
   const model = modelOf({ shown: true, context: 'c', suggestions: [
     { label: '看日志', prompt: '先看日志。' },
     { label: '跑测试', prompt: '跑一下测试。' },
   ] })
   const input = actions({ insertion: { start: 6, end: 6, draftRev: 7 } })
-  chipsOf(renderCard({ inputActions: input, model, hooks }))[0].props.onClick()
-  chipsOf(renderCard({ inputActions: input, model, draft: '先看日志。 ', hooks }))[1].props.onClick()
+  const card = mountCard(t, { inputActions: input, model })
+  chipsOf(card.container)[0].click()
+  card.update({ draft: '先看日志。 ' })
+  chipsOf(card.container)[1].click()
   const after = actions({ insertion: { start: 11, end: 11, draftRev: 7 } })
-  chipsOf(renderCard({ inputActions: after, model, draft: '先看日志。跑一下测试。', hooks }))[0].props.onClick()
+  card.update({ inputActions: after, draft: '先看日志。跑一下测试。' })
+  chipsOf(card.container)[0].click()
   assert.deepEqual(after.calls, [['insertText', '\n\n先看日志。', { start: 11, end: 11, draftRev: 7 }]])
 })
 
-const chipsOf = (tree) => find(tree, (node) => node.props?.className === 'dshna-chip')
-const cardOf = (tree) => find(tree, (node) => node.props?.className === 'dshna-card')[0]
-const summaryOf = (tree) => find(tree, (node) => node.props?.className === 'dshna-summary')[0]
-const toggleOf = (tree) => find(tree, (node) => node.props?.className === 'dshna-toggle')[0]
-const headOf = (tree) => find(tree, (node) => node.props?.className === 'dshna-head')[0]
-const foldedOf = (tree) => tree?.props?.['data-folded'] === ''
-const textOf = (node) => (typeof node === 'string' ? node : node === null || typeof node !== 'object' ? '' : node.children.map(textOf).join(''))
-
-test('a recommended chip is marked (the Host already put it first)', () => {
+test('a recommended chip is marked (the Host already put it first)', (t) => {
   const model = modelOf({ shown: true, context: 'c', suggestions: [{ label: 'B', prompt: 'b', recommended: true }, { label: 'A', prompt: 'a' }] })
-  const chips = chipsOf(renderCard({ model }))
-  assert.equal(chips[0].props['data-recommended'], '')
-  assert.equal(chips[0].props['aria-label'], 'B（推荐）：b')
-  assert.equal(chips[1].props['data-recommended'], undefined)
+  const chips = chipsOf(mountCard(t, { model }).container)
+  assert.equal(chips[0].getAttribute('data-recommended'), '')
+  assert.equal(chips[0].getAttribute('aria-label'), 'B（推荐）：b')
+  assert.equal(chips[1].hasAttribute('data-recommended'), false)
 })
 
-test('a long label is rendered whole rather than truncated', () => {
+test('a long label is rendered whole rather than truncated', (t) => {
   const label = '长'.repeat(40)
   const model = modelOf({ shown: true, context: 'c', suggestions: [{ label, prompt: 'p' }] })
-  assert.equal(textOf(chipsOf(renderCard({ model }))[0]), label)
+  assert.equal(textOf(chipsOf(mountCard(t, { model }).container)[0]), label)
 })
 
 test('chip CSS lets a whole label wrap instead of cutting it off', () => {
@@ -672,202 +713,228 @@ test('regression: "sent with edits" keeps the prompt in order and is not diluted
   assert.equal(usageOf('跑一下测试，只跑 src/api 相关用例。', scattered), null)
 })
 
-test('each chip is judged on its own: one message can fully use one and partly use another', () => {
-  const chips = chipsOf(openCard({ sent: '跑一下测试。\ngit push origin' }))
-  assert.deepEqual(chips.map((chip) => chip.props['data-used']), ['full', 'partial'])
+test('each chip is judged on its own: one message can fully use one and partly use another', (t) => {
+  const card = mountCard(t, { sent: '跑一下测试。\ngit push origin' })
+  card.open()
+  assert.deepEqual(chipsOf(card.container).map((chip) => chip.getAttribute('data-used')), ['full', 'partial'])
 })
 
-test('card reuses usage on draft edits and recomputes for new sent text or suggestions', () => {
-  const memo = {}
+test('card reuses usage on draft edits and recomputes for new sent text or suggestions', (t) => {
+  const spy = t.mock.method(String.prototype, 'toLowerCase')
+  const countUsageCalls = () => spy.mock.calls.filter((call) => typeof call.this === 'string' && call.this.includes('跑一下')).length
   const model = buildModel()
-  const initial = { model, memo, hooks: mount(), sent: '跑一下测试。' }
-  assert.equal(chipsOf(openCard(initial))[0].props['data-used'], 'full')
-  const usages = memo.value
-  assert.deepEqual(usages, ['full', null])
-  assert.equal(chipsOf(renderCard({ ...initial, draft: '我的草稿' }))[0].props['data-used'], 'full')
-  assert.equal(memo.value, usages)
+  const card = mountCard(t, { model, sent: '跑一下测试。' })
+  card.open()
+  assert.equal(chipsOf(card.container)[0].getAttribute('data-used'), 'full')
+  const afterInitial = countUsageCalls()
+  assert.ok(afterInitial > 0)
 
-  const updated = { ...initial, sent: '跑一下单元测试' }
-  assert.equal(chipsOf(renderCard(updated))[0].props['data-used'], 'partial')
-  const replacement = { ...model, suggestions: [{ label: '跑测试', prompt: updated.sent }] }
-  assert.equal(chipsOf(renderCard({ ...updated, model: replacement }))[0].props['data-used'], 'full')
+  card.update({ draft: '我的草稿' })
+  assert.equal(chipsOf(card.container)[0].getAttribute('data-used'), 'full')
+  assert.equal(countUsageCalls(), afterInitial, 'draft edits reuse memoized usage')
+
+  const updatedSent = '跑一下单元测试'
+  card.update({ sent: updatedSent })
+  assert.equal(chipsOf(card.container)[0].getAttribute('data-used'), 'partial')
+  const afterSent = countUsageCalls()
+  assert.ok(afterSent > afterInitial, 'new sent text recomputes usage')
+
+  const replacement = { ...model, suggestions: [{ label: '跑测试', prompt: updatedSent }] }
+  card.update({ model: replacement })
+  assert.equal(chipsOf(card.container)[0].getAttribute('data-used'), 'full')
+  assert.ok(countUsageCalls() > afterSent, 'new suggestions recompute usage')
 })
 
-test('chips show a check for sent and a pencil for edited', () => {
-  const full = chipsOf(openCard({ sent: '跑一下测试。' }))
-  assert.equal(full[0].props['data-used'], 'full')
-  assert.equal(full[0].props['aria-label'], '跑测试（已发送）：跑一下测试。')
-  assert.equal(full[0].children[0].type.name, 'CheckIcon')
-  assert.equal(full[1].props['data-used'], undefined)
+test('chips show a check for sent and a pencil for edited', (t) => {
+  const fullCard = mountCard(t, { sent: '跑一下测试。' })
+  fullCard.open()
+  const full = chipsOf(fullCard.container)
+  assert.equal(full[0].getAttribute('data-used'), 'full')
+  assert.equal(full[0].getAttribute('aria-label'), '跑测试（已发送）：跑一下测试。')
+  assert.equal(iconKindOf(full[0]), 'check')
+  assert.equal(full[1].hasAttribute('data-used'), false)
 
-  const edited = chipsOf(openCard({ sent: 'git push origin' }))
-  assert.equal(edited[1].props['data-used'], 'partial')
-  assert.equal(edited[1].props['aria-label'], '推送（需确认，改后发送）：git push --force')
-  assert.equal(edited[1].children[0].type.name, 'EditedIcon')
-  assert.equal(chipsOf(renderCard())[0].props['data-used'], undefined)
+  const editedCard = mountCard(t, { sent: 'git push origin' })
+  editedCard.open()
+  const edited = chipsOf(editedCard.container)
+  assert.equal(edited[1].getAttribute('data-used'), 'partial')
+  assert.equal(edited[1].getAttribute('aria-label'), '推送（需确认，改后发送）：git push --force')
+  assert.equal(iconKindOf(edited[1]), 'edited')
+  assert.equal(chipsOf(mountCard(t).container)[0].hasAttribute('data-used'), false)
 })
 
-test('chip accessible names follow the locale, punctuation included', () => {
-  const plain = chipsOf(renderCard({ lang: 'en' }))
-  assert.equal(plain[0].props['aria-label'], '跑测试: 跑一下测试。')
-  assert.equal(plain[1].props['aria-label'], '推送 (Needs confirmation): git push --force')
+test('chip accessible names follow the locale, punctuation included', (t) => {
+  const plain = chipsOf(mountCard(t, { lang: 'en' }).container)
+  assert.equal(plain[0].getAttribute('aria-label'), '跑测试: 跑一下测试。')
+  assert.equal(plain[1].getAttribute('aria-label'), '推送 (Needs confirmation): git push --force')
 
-  const edited = chipsOf(openCard({ lang: 'en', sent: 'git push origin' }))
-  assert.equal(edited[1].props['aria-label'], '推送 (Needs confirmation, Sent with edits): git push --force')
+  const editedCard = mountCard(t, { lang: 'en', sent: 'git push origin' })
+  editedCard.open()
+  const edited = chipsOf(editedCard.container)
+  assert.equal(edited[1].getAttribute('aria-label'), '推送 (Needs confirmation, Sent with edits): git push --force')
 })
 
-test('non-English locales keep their own punctuation', () => {
-  const ja = chipsOf(renderCard({ lang: 'ja' }))
-  assert.equal(ja[0].props['aria-label'], '跑测试：跑一下测试。')
-  assert.equal(ja[1].props['aria-label'], '推送（確認が必要）：git push --force')
+test('non-English locales keep their own punctuation', (t) => {
+  const ja = chipsOf(mountCard(t, { lang: 'ja' }).container)
+  assert.equal(ja[0].getAttribute('aria-label'), '跑测试：跑一下测试。')
+  assert.equal(ja[1].getAttribute('aria-label'), '推送（確認が必要）：git push --force')
 })
 
-test('the current card stays expanded without a collapse control', () => {
-  const tree = renderCard()
-  assert.equal(foldedOf(tree), false)
-  assert.equal(toggleOf(tree), undefined)
-  assert.equal(chipsOf(tree).length, 2)
-  assert.equal(summaryOf(tree).props['aria-expanded'], true, 'the hidden summary row tracks the state too')
+test('the current card stays expanded without a collapse control', (t) => {
+  const { container } = mountCard(t)
+  assert.equal(foldedOf(container), false)
+  assert.ok(!toggleOf(container))
+  assert.equal(chipsOf(container).length, 2)
+  assert.equal(summaryOf(container)?.getAttribute('aria-expanded'), 'true', 'the hidden summary row tracks the state too')
 })
 
-test('an answered card folds to one summary row of the suggestions it used', () => {
-  const tree = renderCard({ sent: '跑一下测试。\ngit push origin' })
-  const row = summaryOf(tree)
-  assert.equal(foldedOf(tree), true)
-  assert.equal(row.type, 'button')
-  assert.equal(row.props['aria-expanded'], false)
-  assert.equal(row.props.title, '修复已完成。', 'hovering shows the context')
-  assert.equal(row.props['aria-label'], '下一步建议：跑测试（已发送），推送（改后发送）')
+test('an answered card folds to one summary row of the suggestions it used', (t) => {
+  const { container } = mountCard(t, { sent: '跑一下测试。\ngit push origin' })
+  const row = summaryOf(container)
+  assert.ok(row)
+  assert.equal(foldedOf(container), true)
+  assert.equal(row.tagName, 'BUTTON')
+  assert.equal(row.getAttribute('aria-expanded'), 'false')
+  assert.equal(row.getAttribute('title'), '修复已完成。', 'hovering shows the context')
+  assert.equal(row.getAttribute('aria-label'), '下一步建议：跑测试（已发送），推送（改后发送）')
   assert.equal(textOf(row), '下一步建议·跑测试推送')
-  const items = find(row, (node) => node.props?.className === 'dshna-summary-item')
-  assert.deepEqual(items.map((item) => item.children[0].type.name), ['CheckIcon', 'EditedIcon'])
-  assert.equal(chipsOf(tree).length, 2, 'the card stays mounted so unfolding can animate')
-  assert.equal(cardOf(tree).props['aria-label'], '下一步建议')
+  const items = [...row.querySelectorAll('.dshna-summary-item')]
+  assert.deepEqual(items.map(iconKindOf), ['check', 'edited'])
+  assert.equal(chipsOf(container).length, 2, 'the card stays mounted so unfolding can animate')
+  assert.equal(cardOf(container)?.getAttribute('aria-label'), '下一步建议')
 })
 
-test('a card answered without using any suggestion shows the count', () => {
-  const zh = summaryOf(renderCard({ sent: '帮我写一份发布说明' }))
+test('a card answered without using any suggestion shows the count', (t) => {
+  const zh = summaryOf(mountCard(t, { sent: '帮我写一份发布说明' }).container)
   assert.equal(textOf(zh), '下一步建议·2 条未使用')
-  assert.equal(zh.props['aria-label'], '下一步建议：2 条未使用')
-  const en = summaryOf(renderCard({ sent: '', lang: 'en' }))
+  assert.equal(zh?.getAttribute('aria-label'), '下一步建议：2 条未使用')
+  const en = summaryOf(mountCard(t, { sent: '', lang: 'en' }).container)
   assert.equal(textOf(en), 'Suggested next actions·2 unused', 'a textless reply answers the card too')
-  assert.equal(en.props['aria-label'], 'Suggested next actions: 2 unused')
+  assert.equal(en?.getAttribute('aria-label'), 'Suggested next actions: 2 unused')
 })
 
-test('the unused count stays grammatical for every locale and count', () => {
-  const fill = (template, params) => template.replace(/\{(\w+)\}/g, (whole, name) => params[name] ?? whole)
-  for (const [lang, dict] of Object.entries(locales)) {
+test('the unused count stays grammatical for every locale and count', (t) => {
+  const interpolate = (template, params) => template.replace(/\{(\w+)\}/g, (whole, name) => params[name] ?? whole)
+  const card = mountCard(t, { sent: '帮我写一份发布说明' })
+  for (const [lang, dict] of Object.entries(card.locales)) {
     for (const count of [1, 2, 3]) {
       const suggestions = Array.from({ length: count }, (_, index) => ({ label: `S${index}`, prompt: `prompt ${index}` }))
       const model = modelOf({ shown: true, context: 'c', suggestions })
-      const row = summaryOf(renderCard({ lang, model, sent: '帮我写一份发布说明' }))
-      const visible = fill(dict['summary.count'], { count })
+      card.update({ lang, model })
+      const row = summaryOf(card.container)
+      const visible = interpolate(dict['summary.count'], { count })
       assert.equal(textOf(row), `${dict['card.title']}·${visible}`, `${lang} visible count ${count}`)
-      const summary = fill(dict['summary.unused'], { count })
+      const summary = interpolate(dict['summary.unused'], { count })
       assert.equal(
-        row.props['aria-label'],
-        fill(dict['summary.aria'], { title: dict['card.title'], summary }),
+        row?.getAttribute('aria-label'),
+        interpolate(dict['summary.aria'], { title: dict['card.title'], summary }),
         `${lang} accessible count ${count}`,
       )
     }
   }
 })
 
-test('the summary row and the collapse control toggle the card and keep focus on the toggle', () => {
-  const hooks = mount()
-  const options = { sent: '跑一下测试。', hooks }
-  summaryOf(renderCard(options)).props.onClick()
-  const expanded = renderCard(options)
-  assert.equal(foldedOf(expanded), false)
-  assert.equal(expanded.props['data-fresh'], undefined, 'the mounted rows animate; manual expanding does not replay the entrance')
-  assert.equal(summaryOf(expanded).props['aria-expanded'], true)
-  assert.equal(chipsOf(expanded)[0].props['data-used'], 'full')
-  const toggle = toggleOf(expanded)
-  assert.equal(toggle.props['aria-expanded'], true)
-  assert.equal(toggle.props['aria-label'], '收起下一步建议')
-  assert.equal(hooks.focused, 'dshna-toggle')
+test('the summary row and the collapse control toggle the card and keep focus on the toggle', (t) => {
+  const card = mountCard(t, { sent: '跑一下测试。' })
+  card.open()
+  assert.equal(foldedOf(card.container), false)
+  assert.equal(rootOf(card.container)?.hasAttribute('data-fresh'), false, 'the mounted rows animate; manual expanding does not replay the entrance')
+  assert.equal(summaryOf(card.container)?.getAttribute('aria-expanded'), 'true')
+  assert.equal(chipsOf(card.container)[0].getAttribute('data-used'), 'full')
+  const toggle = toggleOf(card.container)
+  assert.ok(toggle)
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true')
+  assert.equal(toggle.getAttribute('aria-label'), '收起下一步建议')
+  assert.equal(card.dom.document.activeElement?.className, 'dshna-toggle')
 
-  toggle.props.onClick()
-  const folded = renderCard(options)
-  assert.equal(foldedOf(folded), true)
-  assert.equal(hooks.focused, 'dshna-summary')
-  assert.equal(foldedOf(renderCard({ ...options, draft: '草稿' })), true, 'other updates keep the choice')
+  card.act(() => { toggle.click() })
+  assert.equal(foldedOf(card.container), true)
+  assert.equal(card.dom.document.activeElement?.className, 'dshna-summary')
+  card.update({ draft: '草稿' })
+  assert.equal(foldedOf(card.container), true, 'other updates keep the choice')
 })
 
-/** Click the context row; `selected` names the element holding a text selection, if any. */
-function clickHead(tree, { selected = null } = {}) {
-  const selection = { isCollapsed: selected === null, containsNode: (node, partial) => partial && node.holds === selected }
-  const currentTarget = { holds: 'head', ownerDocument: { getSelection: () => selection } }
-  headOf(tree).props.onClick({ currentTarget })
+/** Run `action` while `selected` names the element holding a text selection, if any. */
+function withSelection(dom, head, selected, action) {
+  const original = dom.document.getSelection
+  dom.document.getSelection = () => (selected === null
+    ? { isCollapsed: true, containsNode: () => false }
+    : { isCollapsed: false, containsNode: (node, partial) => partial && (selected === 'head' ? node === head : node !== head) })
+  try {
+    action()
+  } finally {
+    dom.document.getSelection = original
+  }
 }
 
-test('clicking the context row collapses an answered card', () => {
-  const hooks = mount()
-  const options = { sent: '跑一下测试。', hooks }
-  const opened = openCard(options)
-  assert.equal(headOf(opened).props['data-collapsible'], '')
-  clickHead(opened)
-  assert.equal(foldedOf(renderCard(options)), true)
-  assert.equal(hooks.focused, 'dshna-summary')
+test('clicking the context row collapses an answered card', (t) => {
+  const card = mountCard(t, { sent: '跑一下测试。' })
+  card.open()
+  const head = headOf(card.container)
+  assert.equal(head?.getAttribute('data-collapsible'), '')
+  withSelection(card.dom, head, null, () => { card.act(() => { head?.click() }) })
+  assert.equal(foldedOf(card.container), true)
+  assert.equal(card.dom.document.activeElement?.className, 'dshna-summary')
 
-  clickHead(openCard(options), { selected: 'elsewhere' })
-  assert.equal(foldedOf(renderCard(options)), true, 'a selection outside the row does not block the click')
+  card.open()
+  const reopenedHead = headOf(card.container)
+  withSelection(card.dom, reopenedHead, 'elsewhere', () => { card.act(() => { reopenedHead?.click() }) })
+  assert.equal(foldedOf(card.container), true, 'a selection outside the row does not block the click')
 })
 
-test('selecting context text keeps the card open, and the collapse button still works', () => {
-  const options = { sent: '跑一下测试。', hooks: mount() }
-  const opened = openCard(options)
-  clickHead(opened, { selected: 'head' })
-  assert.equal(foldedOf(renderCard(options)), false, 'a drag selecting context text keeps the card open')
+test('selecting context text keeps the card open, and the collapse button still works', (t) => {
+  const card = mountCard(t, { sent: '跑一下测试。' })
+  card.open()
+  const head = headOf(card.container)
+  withSelection(card.dom, head, 'head', () => { card.act(() => { head?.click() }) })
+  assert.equal(foldedOf(card.container), false, 'a drag selecting context text keeps the card open')
 
   // The button's click bubbles to the row, with or without a selection.
   for (const selected of ['head', null]) {
-    const card = renderCard(options)
-    toggleOf(card).props.onClick()
-    clickHead(card, { selected })
-    assert.equal(foldedOf(renderCard(options)), true)
-    openCard(options)
+    const toggle = toggleOf(card.container)
+    assert.ok(toggle)
+    withSelection(card.dom, head, selected, () => { card.act(() => { toggle.click() }) })
+    assert.equal(foldedOf(card.container), true)
+    card.open()
   }
 })
 
-test('only the context row of an answered card is clickable', () => {
-  const current = renderCard()
-  assert.equal(headOf(current).props.onClick, undefined, 'the current card never collapses by hand')
-  assert.equal(headOf(current).props['data-collapsible'], undefined)
+test('only the context row of an answered card is clickable', (t) => {
+  const current = mountCard(t)
+  assert.equal(headOf(current.container)?.hasAttribute('data-collapsible'), false)
+  current.act(() => { headOf(current.container)?.click() })
+  assert.equal(foldedOf(current.container), false, 'the current card never collapses by hand')
 
-  const answered = openCard({ sent: '跑一下测试。' })
-  assert.equal(cardOf(answered).props.onClick, undefined)
-  const chips = find(answered, (node) => node.props?.className === 'dshna-chips')[0]
-  assert.equal(chips.props.onClick, undefined, 'a near miss between suggestions keeps the card open')
+  const answered = mountCard(t, { sent: '跑一下测试。' })
+  answered.open()
+  answered.act(() => { cardOf(answered.container)?.click() })
+  assert.equal(foldedOf(answered.container), false)
+  answered.act(() => { answered.container.querySelector('.dshna-chips')?.click() })
+  assert.equal(foldedOf(answered.container), false, 'a near miss between suggestions keeps the card open')
 })
 
-test('regression: the current card folds once its reply arrives, without moving focus', () => {
-  const hooks = mount()
-  const current = renderCard({ hooks })
-  assert.equal(foldedOf(current), false)
-  assert.equal(summaryOf(current).props['aria-expanded'], true)
-  const answered = renderCard({ hooks, sent: '跑一下测试。' })
-  assert.equal(foldedOf(answered), true)
-  assert.equal(summaryOf(answered).props['aria-expanded'], false)
-  assert.equal(hooks.focused, undefined)
+test('regression: the current card folds once its reply arrives, without moving focus', (t) => {
+  const card = mountCard(t)
+  assert.equal(foldedOf(card.container), false)
+  assert.equal(summaryOf(card.container)?.getAttribute('aria-expanded'), 'true')
+  card.update({ sent: '跑一下测试。' })
+  assert.equal(foldedOf(card.container), true)
+  assert.equal(summaryOf(card.container)?.getAttribute('aria-expanded'), 'false')
+  assert.ok(card.dom.document.activeElement === card.dom.document.body)
 })
 
-test('only a card mounted right after its turn ended carries the entrance animation flag', () => {
+test('only a card mounted right after its turn ended carries the entrance animation flag', (t) => {
   const now = Date.now()
-  assert.equal(renderCard({ end: now }).props['data-fresh'], '')
-  assert.equal(renderCard({ end: now - 6000 }).props['data-fresh'], undefined)
-  const fresh = renderCard({ end: now, sent: '跑一下测试。' })
-  assert.equal(fresh.props['data-fresh'], '', 'a folded card can still animate in when it mounts')
-  assert.equal(foldedOf(fresh), true)
+  assert.equal(rootOf(mountCard(t, { end: now }).container)?.getAttribute('data-fresh'), '')
+  assert.equal(rootOf(mountCard(t, { end: now - 6000 }).container)?.hasAttribute('data-fresh'), false)
+  const fresh = mountCard(t, { end: now, sent: '跑一下测试。' })
+  assert.equal(rootOf(fresh.container)?.getAttribute('data-fresh'), '', 'a folded card can still animate in when it mounts')
+  assert.equal(foldedOf(fresh.container), true)
 })
 
-test('every registered locale defines the same keys', () => {
-  cardComponent()
-  assert.deepEqual(Object.keys(locales).sort(), ['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh'])
-  const expected = Object.keys(locales.en).sort()
-  for (const [lang, dict] of Object.entries(locales)) {
-    assert.deepEqual(Object.keys(dict).sort(), expected, `${lang} has the English key set`)
-  }
+test('every registered locale defines the same keys', (t) => {
+  const { locales } = applyPlugin(t)
+  assertEightLocaleParity(locales)
 })
 
 test('process row maps call phases to running, ok and error', () => {
@@ -902,46 +969,38 @@ test('regression: only the button itself fills on hover, not the row around it',
   assert.doesNotMatch(rule('.dshna-head[data-collapsible]:hover .dshna-toggle'), /\bbackground\b/)
 })
 
-test('plugin ctx.effect teardown clears sharedCtx without clobbering a newer apply', () => {
-  const fresh = loadBundle()
+test('plugin ctx.effect teardown clears sharedCtx without clobbering a newer apply', (t) => {
+  const dom = installDomEnvironment({ fromUrl: import.meta.url })
+  t.after(() => { dom.restore() })
+  const fresh = loadBundle().plugin
 
   const applyWithFocus = () => {
     const focusCalls = []
     const getCalls = []
-    const disposers = []
-    const ctx = {
-      effect(fn) {
-        const cleanup = fn()
-        if (typeof cleanup === 'function') disposers.push(cleanup)
-      },
-      get(service) {
-        getCalls.push(service)
-        if (service !== 'conversation') return undefined
-        return {
+    const ctx = createTestContext({
+      services: {
+        uiConversation: { events: { register: () => () => {} } },
+        conversation: {
           input: {
             shell: (sessionId) => ({
               focus: () => { focusCalls.push(sessionId) },
             }),
           },
-        }
+        },
       },
-      locale: { register: () => () => {} },
-      uiConversation: { events: { register: () => () => {} } },
-      slots: { inject: (_name, fn) => fn(), register: () => () => {} },
+    })
+    const origGet = ctx.get.bind(ctx)
+    ctx.get = (service) => {
+      getCalls.push(service)
+      return origGet(service)
     }
-    const previousDocument = globalThis.document
-    globalThis.document = { createElement: () => ({ dataset: {}, remove() {} }), head: { appendChild() {} } }
-    try {
-      fresh.apply(ctx)
-    } finally {
-      if (previousDocument === undefined) delete globalThis.document
-      else globalThis.document = previousDocument
-    }
+    fresh.apply(ctx)
     return {
       focusCalls,
       getCalls,
       dispose() {
-        for (const cleanup of disposers.splice(0).reverse()) cleanup()
+        ctx.disposeSync()
+        ctx.assertClean()
       },
     }
   }
