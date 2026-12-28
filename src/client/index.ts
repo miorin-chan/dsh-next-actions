@@ -33,6 +33,7 @@
  */
 
 import { compactText, lcsDiceAtLeast } from '@miorin/draft-match'
+import { mountPluginStyle } from '@miorin/dsh-client-micro-ui/style'
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent, ReactElement, ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
@@ -1332,13 +1333,7 @@ export function apply(ctx: Context): void {
     () => ctx.locale.register(NS, { en: EN, zh: ZH, ja: JA, es: ES, fr: FR, de: DE, ru: RU, pt: PT }),
     'dsh-next-actions: locale',
   )
-  ctx.effect(() => {
-    const element = document.createElement('style')
-    element.dataset.plugin = PKG
-    element.textContent = STYLES
-    document.head.appendChild(element)
-    return () => element.remove()
-  }, 'dsh-next-actions: styles')
+  ctx.effect(() => mountPluginStyle(PKG, STYLES), 'dsh-next-actions: styles')
   ctx.effect(() => ctx.uiConversation.events.register(cardDefinition), 'dsh-next-actions: card definition')
   ctx.effect(() => ctx.uiConversation.events.register(sentDefinition), 'dsh-next-actions: sent definition')
   const slots = (ctx as unknown as { readonly slots: SlotService }).slots
