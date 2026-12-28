@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "text": {
+    "en": "The agent suggests next steps at the end of replies when work remains. Selecting one fills in an editable draft for you to send.",
+    "zh": "有后续工作时，智能体会在回复末尾建议下一步。点击建议只会填入草稿，发送前仍可编辑。",
+    "ja": "作業が残ると、エージェントが返信の末尾で次の手順を提案します。選ぶと下書きに入り、送信前に編集できます。",
+    "de": "Bei offener Arbeit schlägt der Agent am Ende der Antwort nächste Schritte vor. Ein Klick füllt einen Entwurf aus, den Sie vor dem Senden bearbeiten können.",
+    "es": "Si queda trabajo, el agente propone pasos al final de la respuesta. Al elegir uno se rellena un borrador que puede editar antes de enviarlo.",
+    "fr": "S’il reste du travail, l’agent propose des actions en fin de réponse. Un clic prépare un brouillon modifiable avant l’envoi.",
+    "pt": "Se houver trabalho pendente, o agente sugere próximos passos no fim da resposta. Escolher um deles preenche um rascunho editável antes do envio.",
+    "ru": "Если работа осталась, агент предлагает следующие шаги в конце ответа. Выбранный вариант попадает в черновик, который можно изменить перед отправкой."
+  }
+}
