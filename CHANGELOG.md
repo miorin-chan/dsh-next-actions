@@ -1,5 +1,10 @@
 # 版本记录
 
+## 0.1.16 — 2026-12-29
+
+- Add full-window showcase scene for organization profile.
+- Mount styles via shared mountPluginStyle.
+
 ## 0.1.15 — 2026-12-28
 
 - 压缩客户端脚本，减少页面加载时需要解析的代码量。

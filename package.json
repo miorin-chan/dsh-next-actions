@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-next-actions",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "license": "MIT",
   "description": "Suggested next actions under DeepSeek Harness replies; clicking one fills the input draft, never sends.",
   "icon": "./icon.svg",
@@ -94,7 +94,7 @@
     "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.1",
     "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
     "@miorin/draft-match": "0.1.0",
-    "@miorin/dsh-client-micro-ui": "link:../../packages/dsh-client-micro-ui",
+    "@miorin/dsh-client-micro-ui": "0.1.2",
     "@miorin/dsh-plugin-test-kit": "0.1.1",
     "@types/node": "^22.20.5",
     "@types/react": "19.3.3",
