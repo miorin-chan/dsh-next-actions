@@ -20,7 +20,8 @@ import type { CardMeta } from '../lib/normalize.js'
 export const name = 'dsh-next-actions'
 
 /** Services this Host half needs before `apply` runs. */
-export const inject = ['tools', 'systemPrompt', 'agents']
+export const inject = ['tools', 'systemPrompt', 'agents'] satisfies (keyof Context)[]
+type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'logger' | 'on'>
 
 const TOOL_NAME = 'suggest_next_actions'
 
@@ -177,7 +178,7 @@ function isRoot(agent: unknown, onUnreadable?: (error: unknown) => void): boolea
  * Register the tool and its standing guidance section, gated to root agents.
  * Registration and cleanup stay inside `ctx.effect`.
  */
-export function apply(ctx: Context, config?: unknown): void {
+export function apply(ctx: PluginContext, config?: unknown): void {
   if (!normalizeConfig(config).enabled) return
 
   /** Host log, with a console fallback so a missing logger cannot hide the report. */
@@ -233,7 +234,7 @@ export function apply(ctx: Context, config?: unknown): void {
     allowed.add(agent)
     if (installed.has(agent)) return
     try {
-      const prompt = agent.ctx.systemPrompt
+      const prompt: PluginContext['systemPrompt'] = agent.ctx.systemPrompt
       const base = prompt.getSectionOrder?.('TOOL_REPORT')
       installed.set(
         agent,

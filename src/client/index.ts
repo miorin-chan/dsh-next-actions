@@ -797,7 +797,7 @@ interface ClientSessions {
   binding(sessionId: string): SessionBinding | undefined
 }
 
-let sharedCtx: Context | null = null
+let sharedCtx: PluginContext | null = null
 
 type FillResult =
   | { kind: 'replaced'; draft: string }
@@ -818,7 +818,7 @@ function fill(
     const input = ctx?.get('conversation')?.input as InputResolver | undefined
     const shell = sessionId === undefined ? undefined : input?.shell(sessionId)
     const before = shell?.state?.getSnapshot()
-    const sessions = ctx?.sessions as unknown as ClientSessions | undefined
+    const sessions = ctx?.sessions
     const binding = sessionId === undefined ? undefined : sessions?.binding(sessionId)
     if (shell?.actions && (shell.actions !== actions || !binding)) return { kind: 'failed' }
     if (before && (before.draft !== draft || (before.phase !== 'plain' && before.phase !== 'claimed'))) {
@@ -1375,15 +1375,22 @@ interface SlotService {
   register(options: SlotRegistration, component: (props: never) => ReactNode): () => void
 }
 
+// The shared typecheck sees the Host session store and lacks the renderer's slot service.
+type ClientContext = Omit<Context, 'sessions'> & {
+  readonly sessions: ClientSessions
+  readonly slots: SlotService
+}
+
 /** Services this Client half needs before `apply` runs. */
-export const inject = ['slots', 'locale', 'uiConversation', 'sessions']
+export const inject = ['slots', 'locale', 'uiConversation', 'sessions'] satisfies (keyof ClientContext)[]
+type PluginContext = Pick<ClientContext, (typeof inject)[number] | 'effect' | 'get'>
 
 /**
  * Register the two Conversation Definitions, the locale tables, the stylesheet,
  * and the two slot entries. Registration and cleanup stay inside `ctx.effect`
  * or the slot lifetime.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: PluginContext): void {
   ctx.effect(() => {
     sharedCtx = ctx
     return () => {
@@ -1397,7 +1404,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => mountPluginStyle(PKG, STYLES), 'dsh-next-actions: styles')
   ctx.effect(() => ctx.uiConversation.events.register(cardDefinition), 'dsh-next-actions: card definition')
   ctx.effect(() => ctx.uiConversation.events.register(sentDefinition), 'dsh-next-actions: sent definition')
-  const slots = (ctx as unknown as { readonly slots: SlotService }).slots
+  const slots = ctx.slots
   slots.inject('conversation.chat.turnTail', () =>
     slots.register({ name: 'conversation.chat.turnTail', id: PKG, order: TAIL_ORDER, locale: NS }, NextActionsCard),
   )
