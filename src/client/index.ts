@@ -814,20 +814,24 @@ function fill(
   occurrences: readonly ReferenceOccurrence[] = EMPTY_OCCURRENCES,
 ): FillResult {
   const ctx = sharedCtx
+  if (!ctx || sessionId === undefined) return { kind: 'failed' }
   try {
-    const input = ctx?.get('conversation')?.input as InputResolver | undefined
-    const shell = sessionId === undefined ? undefined : input?.shell(sessionId)
-    const before = shell?.state?.getSnapshot()
-    const sessions = ctx?.sessions
-    const binding = sessionId === undefined ? undefined : sessions?.binding(sessionId)
-    if (shell?.actions && (shell.actions !== actions || !binding)) return { kind: 'failed' }
-    if (before && (before.draft !== draft || (before.phase !== 'plain' && before.phase !== 'claimed'))) {
+    // A mounted card can outlive its input provider. Resolve the live composer on every click.
+    const input = ctx.get('conversation')?.input as InputResolver | undefined
+    if (!input) return { kind: 'failed' }
+    const sessions = ctx.sessions
+    const binding = sessions.binding(sessionId)
+    if (!binding) return { kind: 'failed' }
+    const shell = input.shell(sessionId)
+    if (shell?.actions !== actions) return { kind: 'failed' }
+    const before = shell.state.getSnapshot()
+    if (before.draft !== draft || (before.phase !== 'plain' && before.phase !== 'claimed')) {
       return { kind: 'failed' }
     }
     let result: FillResult
     if (fillMode(draft, owned) === 'replace' && occurrences.length === 0) {
       actions.setDraft(prompt)
-      if (shell?.state && shell.state.getSnapshot().draft !== prompt) return { kind: 'failed' }
+      if (shell.state.getSnapshot().draft !== prompt) return { kind: 'failed' }
       result = { kind: 'replaced', draft: prompt }
     } else {
       const insertion = actions.captureInsertion()
@@ -840,8 +844,8 @@ function fill(
         result = { kind: 'edited' }
       } else {
         // Replacing the plain text here would discard reference chips and quotes.
-        if (!input || !shell || !binding || !before || !sessions) return { kind: 'failed' }
-        const current = () => ctx === sharedCtx && sessions.binding(binding.sessionId) === binding
+        const current = () => ctx === sharedCtx && sessions.binding(sessionId) === binding
+          && ctx.get('conversation')?.input === input
         if (!current() || shell.state.getSnapshot() !== before) return { kind: 'failed' }
         const separator = separatorFor(draft)
         // Native append adds one paragraph break. If a blank line already exists,
@@ -862,7 +866,7 @@ function fill(
       }
     }
     try {
-      shell?.focus()
+      shell.focus()
     } catch {
       // Focus is a convenience; the draft is already filled.
     }

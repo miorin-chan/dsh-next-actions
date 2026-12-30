@@ -18,7 +18,7 @@ function loadBundle() {
 
 const loaded = loadBundle()
 const plugin = loaded.plugin
-const { cardDefinition, sentDefinition, modelOf, fillMode, fill, separatorFor, joinsWithoutSpace, rowState, usageOf, nextSent, tailOrder, styles } = plugin.__test
+const { cardDefinition, sentDefinition, modelOf, fillMode, separatorFor, joinsWithoutSpace, rowState, usageOf, nextSent, tailOrder, styles } = plugin.__test
 const rule = (selector) => new RegExp(`${selector.replace('.', '\\.')} \\{([^}]*)\\}`).exec(styles)?.[1] ?? ''
 
 const args = {
@@ -268,7 +268,10 @@ function actions({ insert = true, insertion = { start: 3, end: 3, draftRev: 7 } 
   const calls = []
   return {
     calls,
-    setDraft: (text) => calls.push(['setDraft', text]),
+    setDraft(text) {
+      calls.push(['setDraft', text])
+      this.state.set({ ...this.state.getSnapshot(), draft: text })
+    },
     captureInsertion: () => insertion,
     insertText: (text, span) => {
       calls.push(['insertText', text, span])
@@ -277,19 +280,48 @@ function actions({ insert = true, insertion = { start: 3, end: 3, draftRev: 7 } 
   }
 }
 
-test('fill replaces with setDraft and owns the text', () => {
+// The slot and conversation service must point to the same editor and draft.
+function composer(draft = '', occurrences = []) {
+  const state = createObservableSource({ phase: 'plain', draft, occurrences })
+  const shell = { state, focus() {} }
+  let binding = { sessionId: 's' }
+  const services = {
+    sessions: { binding: id => id === binding.sessionId ? binding : undefined },
+    conversation: { input: { shell: id => id === binding.sessionId ? shell : undefined } },
+  }
+  const bind = (input, sessionId = 's') => {
+    if (binding.sessionId !== sessionId) binding = { sessionId }
+    shell.actions = input
+    if (input) input.state = state
+    return input
+  }
+  return { services, state, bind, shell }
+}
+
+function testFill(name, run) {
+  test(name, t => {
+    const editor = composer()
+    applyPlugin(t, { services: editor.services })
+    run((input, draft, ...args) => {
+      editor.state.set({ phase: 'plain', draft, occurrences: [] })
+      return plugin.__test.fill(editor.bind(input), draft, ...args)
+    })
+  })
+}
+
+testFill('fill replaces with setDraft and owns the text', fill => {
   const input = actions()
   assert.deepEqual(fill(input, '', null, '跑一下测试。', 's'), { kind: 'replaced', draft: '跑一下测试。' })
   assert.deepEqual(input.calls, [['setDraft', '跑一下测试。']])
 })
 
-test('fill inserts at the caret as one editor edit, keeping the user draft', () => {
+testFill('fill inserts at the caret as one editor edit, keeping the user draft', fill => {
   const input = actions()
   assert.deepEqual(fill(input, '我的草稿', null, '跑一下测试。', 's'), { kind: 'edited' })
   assert.deepEqual(input.calls, [['insertText', '\n\n跑一下测试。', { start: 3, end: 3, draftRev: 7 }]])
 })
 
-test('fill applies the newline rule to any draft, without adding beyond it', () => {
+testFill('fill applies the newline rule to any draft, without adding beyond it', fill => {
   const blank = actions({ insertion: { start: 5, end: 5, draftRev: 7 } })
   fill(blank, '我的草稿\n', null, '跑一下测试。', 's')
   assert.deepEqual(blank.calls, [['insertText', '\n跑一下测试。', { start: 5, end: 5, draftRev: 7 }]])
@@ -299,19 +331,19 @@ test('fill applies the newline rule to any draft, without adding beyond it', () 
   assert.deepEqual(existing.calls, [['insertText', '跑一下测试。', { start: 6, end: 6, draftRev: 7 }]])
 })
 
-test('fill keeps the blank-line separator when the caret is before the end', () => {
+testFill('fill keeps the blank-line separator when the caret is before the end', fill => {
   const input = actions({ insertion: { start: 3, end: 3, draftRev: 7 } })
   fill(input, '我的草稿 ', null, '跑一下测试。', 's')
   assert.deepEqual(input.calls, [['insertText', '\n\n跑一下测试。', { start: 3, end: 3, draftRev: 7 }]])
 })
 
-test('fill locates the end of a referenced draft for the newline rule', () => {
+testFill('fill locates the end of a referenced draft for the newline rule', fill => {
   const input = actions({ insertion: { start: 2, end: 2, draftRev: 7 } })
   fill(input, '@a.txt\n', null, '跑一下测试。', 's', [{ offset: 0, length: 6 }])
   assert.deepEqual(input.calls, [['insertText', '\n跑一下测试。', { start: 2, end: 2, draftRev: 7 }]])
 })
 
-test('fill consumes a trailing space as a same-paragraph signal', () => {
+testFill('fill consumes a trailing space as a same-paragraph signal', fill => {
   const chinese = actions({ insertion: { start: 6, end: 6, draftRev: 7 } })
   assert.deepEqual(fill(chinese, '先看日志。 ', '先看日志。', '跑一下测试。', 's'), { kind: 'edited' })
   assert.deepEqual(chinese.calls, [['setDraft', '先看日志。跑一下测试。']])
@@ -325,7 +357,7 @@ test('fill consumes a trailing space as a same-paragraph signal', () => {
   assert.deepEqual(mixed.calls, [['setDraft', '先看日志。 Run tests.']])
 })
 
-test('fill consumes a newline signal without adding beyond the user blank lines', () => {
+testFill('fill consumes a newline signal without adding beyond the user blank lines', fill => {
   const one = actions({ insertion: { start: 6, end: 6, draftRev: 7 } })
   fill(one, '先看日志。\n', '先看日志。', '跑一下测试。', 's')
   assert.deepEqual(one.calls, [['setDraft', '先看日志。\n\n跑一下测试。']])
@@ -343,7 +375,7 @@ test('fill consumes a newline signal without adding beyond the user blank lines'
   assert.deepEqual(spaced.calls, [['setDraft', '先看日志。\n\n跑一下测试。']])
 })
 
-test('fill ignores trailing whitespace that is not a card-owned signal', () => {
+testFill('fill ignores trailing whitespace that is not a card-owned signal', fill => {
   const notOwned = actions({ insertion: { start: 6, end: 6, draftRev: 7 } })
   fill(notOwned, '我的草稿 ', null, '跑一下测试。', 's')
   assert.deepEqual(notOwned.calls, [['insertText', '\n\n跑一下测试。', { start: 6, end: 6, draftRev: 7 }]])
@@ -357,7 +389,7 @@ test('fill ignores trailing whitespace that is not a card-owned signal', () => {
   assert.deepEqual(mid.calls, [['insertText', '\n\n跑一下测试。', { start: 3, end: 3, draftRev: 7 }]])
 })
 
-test('after a signal the composed draft is content and the next action gets a blank line', () => {
+testFill('after a signal the composed draft is content and the next action gets a blank line', fill => {
   const input = actions({ insertion: { start: 22, end: 22, draftRev: 7 } })
   fill(input, 'Check logs. Run tests.', null, 'Ship it.', 's')
   assert.deepEqual(input.calls, [['insertText', '\n\nShip it.', { start: 22, end: 22, draftRev: 7 }]])
@@ -375,7 +407,7 @@ function warningsFrom(run) {
   return warnings
 }
 
-test('without a safe append path a missing or broken editor never flattens the draft', () => {
+testFill('without a safe append path a missing or broken editor never flattens the draft', fill => {
   const input = actions()
   for (const insertText of [undefined, () => { throw new Error('editor gone') }]) {
     warningsFrom(() => fill({ ...input, insertText }, '我的草稿', null, '跑一下测试。', 's'))
@@ -438,20 +470,17 @@ function applyPlugin(t, { lang = 'zh', services } = {}) {
 
 function mountCard(t, initial = {}) {
   const { dom, cleanups } = useTestEnv(t)
+  const editor = composer(initial.draft, initial.occurrences)
   const ctx = createTestContext({
     activeLocale: initial.lang ?? 'zh',
-    services: { uiConversation: { events: { register: () => () => {} } }, ...initial.services },
+    services: { uiConversation: { events: { register: () => () => {} } }, ...editor.services },
   })
   plugin.apply(ctx)
   const entry = ctx.slots.require('conversation.chat.turnTail')
   const locales = ctx.locale.getNamespace('nextActions')
   const roots = loaded.createRootManager()
   const react = loaded.react
-  const inputSource = createObservableSource({
-    phase: 'plain',
-    draft: initial.draft ?? '',
-    occurrences: initial.occurrences ?? [],
-  })
+  const inputSource = editor.state
   const chatSource = createObservableSource(makeTimelineSnapshot(initial.sent ?? null))
   const sessionSource = createObservableSource({ subagent: initial.subagent ?? false })
   const useInput = (select) => react.useSyncExternalStore(inputSource.subscribe, () => select(inputSource.getSnapshot()))
@@ -466,7 +495,7 @@ function mountCard(t, initial = {}) {
     const data = new Map([['next-actions', { model }], ['turn-tail', { closing: closing ? {} : undefined }]])
     return {
       turn: { turn: 1, end: endInfo, data },
-      inputActions: opts.inputActions === undefined ? actions() : opts.inputActions,
+      inputActions: editor.bind(opts.inputActions === undefined ? actions() : opts.inputActions, opts.sessionId),
       useInput,
       useChat,
       useSession,
@@ -510,7 +539,7 @@ function mountCard(t, initial = {}) {
     roots.act(() => { summary.click() })
   }
 
-  return { dom, ctx, locales, container: mounted.container, act: roots.act, update, open, inputSource }
+  return { dom, ctx, locales, container: mounted.container, act: roots.act, update, open, editor }
 }
 
 const rootOf = (container) => container.firstElementChild
@@ -566,12 +595,12 @@ test('chips are disabled without input actions and a click fills the draft', (t)
   const disabled = chipsOf(mountCard(t, { inputActions: null }).container)
   assert.equal(disabled[0].disabled, true)
   const input = actions()
-  const chips = chipsOf(mountCard(t, { inputActions: input }).container)
-  chips[0].click()
+  const card = mountCard(t, { inputActions: input })
+  card.act(() => { chipsOf(card.container)[0].click() })
   assert.deepEqual(input.calls, [['setDraft', '跑一下测试。']])
 })
 
-test('a card loaded by Cordis fills the retained composer and rejects a stale session', async (t) => {
+test('a card loaded by Cordis rechecks the composer and session after conversation restarts', async (t) => {
   const dom = installDomEnvironment({ fromUrl: import.meta.url })
   const ctx = createTestContext({ activeLocale: 'zh' })
   const root = new Context()
@@ -584,7 +613,18 @@ test('a card loaded by Cordis fills the retained composer and rejects a stale se
   })
   t.after(() => dom.restore())
   const state = createObservableSource({ phase: 'plain', draft: '', occurrences: [] })
-  const inputActions = { setDraft: (draft) => state.set({ ...state.getSnapshot(), draft }) }
+  const inputActions = {
+    setDraft: t.mock.fn(draft => state.set({ ...state.getSnapshot(), draft })),
+    captureInsertion: t.mock.fn(() => {
+      const end = state.getSnapshot().draft.length
+      return { start: end, end }
+    }),
+    insertText: t.mock.fn(text => {
+      const before = state.getSnapshot()
+      state.set({ ...before, draft: before.draft + text })
+      return true
+    }),
+  }
   const shell = { state, actions: inputActions, focus: t.mock.fn() }
   let binding
   // Sibling providers enforce inject. Services on the root or a plain test context do not.
@@ -593,37 +633,72 @@ test('a card loaded by Cordis fills the retained composer and rejects a stale se
     locale: ctx.locale,
     uiConversation: { events: { register: () => () => {} } },
     sessions: { binding: id => id === 's' ? binding : undefined },
-    conversation: { input: { shell: id => id === 's' ? shell : undefined } },
   }
   await root.use({
     apply(owner) {
       for (const [name, service] of Object.entries(services)) owner.provide(name, service)
     },
   })
+  const provideConversation = () => root.use({
+    apply(owner) {
+      owner.provide('conversation', { input: { shell: id => id === 's' ? shell : undefined } })
+    },
+  })
+  const provider = await provideConversation()
   await root.use(plugin)
   const data = new Map([['next-actions', { model: buildModel() }], ['turn-tail', { closing: {} }]])
   const { container } = roots.mountSlot(ctx.slots.require('conversation.chat.turnTail'), {
     locale: ctx.locale,
     ownerProps: {
       sessionId: 's', turn: { turn: 1, end: {}, data }, inputActions,
-      useInput: select => select(state.getSnapshot()),
+      useInput: select => loaded.react.useSyncExternalStore(state.subscribe, () => select(state.getSnapshot())),
     },
   })
   const click = () => roots.act(() => { chipsOf(container)[0].click() })
-  click()
-  assert.equal(state.getSnapshot().draft, '')
-  assert.equal(shell.focus.mock.callCount(), 0)
+  const update = patch => roots.act(() => state.set({ ...state.getSnapshot(), ...patch }))
+  const status = () => textOf(container.querySelector('[role=status]'))
+  const blocked = () => {
+    const before = state.getSnapshot()
+    click()
+    assert.equal(state.getSnapshot(), before)
+    assert.equal(inputActions.setDraft.mock.callCount(), 0)
+    assert.equal(shell.focus.mock.callCount(), 0)
+    assert.equal(inputActions.captureInsertion.mock.callCount(), 0)
+    assert.equal(inputActions.insertText.mock.callCount(), 0)
+    assert.equal(status(), '未能填入建议，请重试')
+  }
+  blocked() // No session binding.
+  binding = { sessionId: 's' }
+
+  // Keep the card and its actions mounted while only the input provider goes away.
+  await provider.dispose()
+  assert.equal(root.get('conversation'), undefined)
+  update({ phase: 'sending' })
+  blocked()
+  update({ phase: 'plain', draft: '保留原文' })
+  blocked()
+
+  await provideConversation()
+  update({ phase: 'sending' })
+  blocked()
+  update({ phase: 'plain' })
+  binding = undefined
+  blocked()
   binding = { sessionId: 's' }
   click()
-  assert.equal(state.getSnapshot().draft, '跑一下测试。')
+  assert.equal(state.getSnapshot().draft, '保留原文\n\n跑一下测试。')
+  assert.equal(inputActions.setDraft.mock.callCount(), 0)
+  assert.equal(inputActions.insertText.mock.callCount(), 1)
   assert.equal(shell.focus.mock.callCount(), 1)
+  assert.equal(status(), '')
 })
 
 function mountDeclined(t, draft = '我的草稿 \n') {
   const input = actions({ insert: false })
-  const binding = { sessionId: 's' }
-  const sessions = { binding: (id) => id === 's' ? binding : undefined }
-  const shell = { actions: input, focus: t.mock.fn() }
+  const card = mountCard(t, { draft, inputActions: input })
+  const { shell, services: { sessions, conversation } } = card.editor
+  const binding = sessions.binding('s')
+  shell.focus = t.mock.fn()
   const append = t.mock.fn((target, options) => {
     assert.equal(target, binding)
     assert.equal(options.whenDraftExists, 'append')
@@ -631,9 +706,7 @@ function mountDeclined(t, draft = '我的草稿 \n') {
     shell.state.set({ ...current, draft: current.draft + '\n' + options.prompt })
     return 'applied'
   })
-  const resolver = { shell: (id) => id === 's' ? shell : undefined, requestDraftInitialization: append }
-  const card = mountCard(t, { draft, inputActions: input, services: { sessions, conversation: { input: resolver } } })
-  shell.state = card.inputSource
+  conversation.input.requestDraftInitialization = append
   const status = () => textOf(card.container.querySelector('[role=status]'))
   const click = () => warningsFrom(() => card.act(() => { chipsOf(card.container)[0].click() }))
   return { card, input, shell, sessions, append, status, click }
@@ -723,6 +796,19 @@ test('a newer edit or a replaced session invalidates the append before it can ov
   assert.notEqual(status(), '已追加到草稿末尾')
 })
 
+test('a provider change during a declined insertion cancels the fallback append', (t) => {
+  const { card, input, shell, append, status, click } = mountDeclined(t, '保留原文')
+  input.insertText = () => {
+    card.editor.services.conversation.input = undefined
+    return false
+  }
+  click()
+  assert.equal(append.mock.callCount(), 0)
+  assert.equal(shell.state.getSnapshot().draft, '保留原文')
+  assert.equal(shell.focus.mock.callCount(), 0)
+  assert.equal(status(), '未能填入建议，请重试')
+})
+
 test('a change of session generation during append suppresses stale success and focus', (t) => {
   const { sessions, shell, status, click, append } = mountDeclined(t)
   append.mock.mockImplementation(() => {
@@ -755,9 +841,9 @@ test('a click after a space joins the same paragraph through the card', (t) => {
   ] })
   const input = actions({ insertion: { start: 6, end: 6, draftRev: 7 } })
   const card = mountCard(t, { inputActions: input, model })
-  chipsOf(card.container)[0].click()
+  card.act(() => { chipsOf(card.container)[0].click() })
   card.update({ draft: '先看日志。 ' })
-  chipsOf(card.container)[1].click()
+  card.act(() => { chipsOf(card.container)[1].click() })
   assert.deepEqual(input.calls, [
     ['setDraft', '先看日志。'],
     ['setDraft', '先看日志。跑一下测试。'],
@@ -771,12 +857,12 @@ test('after the signal a click without whitespace appends with a blank line', (t
   ] })
   const input = actions({ insertion: { start: 6, end: 6, draftRev: 7 } })
   const card = mountCard(t, { inputActions: input, model })
-  chipsOf(card.container)[0].click()
+  card.act(() => { chipsOf(card.container)[0].click() })
   card.update({ draft: '先看日志。 ' })
-  chipsOf(card.container)[1].click()
+  card.act(() => { chipsOf(card.container)[1].click() })
   const after = actions({ insertion: { start: 11, end: 11, draftRev: 7 } })
   card.update({ inputActions: after, draft: '先看日志。跑一下测试。' })
-  chipsOf(card.container)[0].click()
+  card.act(() => { chipsOf(card.container)[0].click() })
   assert.deepEqual(after.calls, [['insertText', '\n\n先看日志。', { start: 11, end: 11, draftRev: 7 }]])
 })
 
@@ -1139,29 +1225,21 @@ test('plugin ctx.effect teardown clears sharedCtx without clobbering a newer app
   const fresh = loadBundle().plugin
 
   const applyWithFocus = () => {
-    const focusCalls = []
-    const getCalls = []
+    const editor = composer()
+    const input = editor.bind(actions())
+    const focus = t.mock.fn()
+    editor.shell.focus = focus
     const ctx = createTestContext({
       services: {
         uiConversation: { events: { register: () => () => {} } },
-        conversation: {
-          input: {
-            shell: (sessionId) => ({
-              focus: () => { focusCalls.push(sessionId) },
-            }),
-          },
-        },
+        ...editor.services,
       },
     })
-    const origGet = ctx.get.bind(ctx)
-    ctx.get = (service) => {
-      getCalls.push(service)
-      return origGet(service)
-    }
+    const get = t.mock.method(ctx, 'get')
     fresh.apply(ctx)
     return {
-      focusCalls,
-      getCalls,
+      fill: () => fresh.__test.fill(input, '', null, 'Run tests.', 's'),
+      input, focus, get,
       dispose() {
         ctx.disposeSync()
         ctx.assertClean()
@@ -1169,30 +1247,24 @@ test('plugin ctx.effect teardown clears sharedCtx without clobbering a newer app
     }
   }
 
-  // Active context receives focus; teardown clears sharedCtx so fill no longer queries or focuses it.
   const first = applyWithFocus()
-  fresh.__test.fill(actions(), '', null, 'Run tests.', 's1')
-  assert.deepEqual(first.focusCalls, ['s1'])
-  assert.deepEqual(first.getCalls, ['conversation'])
-
+  assert.equal(first.fill().kind, 'replaced')
+  assert.equal(first.focus.mock.callCount(), 1)
   first.dispose()
-  fresh.__test.fill(actions(), '', null, 'Run tests.', 's2')
-  assert.deepEqual(first.focusCalls, ['s1'])
-  assert.deepEqual(first.getCalls, ['conversation'])
+  assert.equal(first.fill().kind, 'failed')
+  assert.deepEqual(first.input.calls, [['setDraft', 'Run tests.']])
+  assert.equal(first.focus.mock.callCount(), 1)
+  assert.deepEqual(first.get.mock.calls.map(call => call.arguments), [['conversation']])
 
-  // Disposing an older context after a newer apply(ctx2) leaves ctx2 active until ctx2 itself is disposed.
   const older = applyWithFocus()
   const newer = applyWithFocus()
-  fresh.__test.fill(actions(), '', null, 'First.', 's3')
-  assert.deepEqual(older.focusCalls, [])
-  assert.deepEqual(newer.focusCalls, ['s3'])
-
+  assert.equal(older.fill().kind, 'failed')
+  assert.deepEqual(older.input.calls, [])
+  assert.equal(older.focus.mock.callCount(), 0)
   older.dispose()
-  fresh.__test.fill(actions(), '', null, 'Second.', 's4')
-  assert.deepEqual(older.focusCalls, [])
-  assert.deepEqual(newer.focusCalls, ['s3', 's4'])
-
+  assert.equal(newer.fill().kind, 'replaced')
+  assert.equal(newer.focus.mock.callCount(), 1)
   newer.dispose()
-  fresh.__test.fill(actions(), '', null, 'Third.', 's5')
-  assert.deepEqual(newer.focusCalls, ['s3', 's4'])
+  assert.equal(newer.fill().kind, 'failed')
+  assert.equal(newer.focus.mock.callCount(), 1)
 })
