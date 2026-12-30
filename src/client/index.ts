@@ -1376,7 +1376,7 @@ interface SlotService {
 }
 
 /** Services this Client half needs before `apply` runs. */
-export const inject = ['slots', 'locale', 'uiConversation']
+export const inject = ['slots', 'locale', 'uiConversation', 'sessions']
 
 /**
  * Register the two Conversation Definitions, the locale tables, the stylesheet,

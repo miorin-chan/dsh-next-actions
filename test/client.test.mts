@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { Context } from '@deepseek-ai/cordis'
 import {
   assertEightLocaleParity,
   createObservableSource,
@@ -568,6 +569,54 @@ test('chips are disabled without input actions and a click fills the draft', (t)
   const chips = chipsOf(mountCard(t, { inputActions: input }).container)
   chips[0].click()
   assert.deepEqual(input.calls, [['setDraft', '跑一下测试。']])
+})
+
+test('a card loaded by Cordis fills the retained composer and rejects a stale session', async (t) => {
+  const dom = installDomEnvironment({ fromUrl: import.meta.url })
+  const ctx = createTestContext({ activeLocale: 'zh' })
+  const root = new Context()
+  const roots = loaded.createRootManager()
+  t.after(async () => {
+    roots.unmountAll()
+    await root.fiber.dispose()
+    ctx.disposeSync()
+    ctx.assertClean()
+  })
+  t.after(() => dom.restore())
+  const state = createObservableSource({ phase: 'plain', draft: '', occurrences: [] })
+  const inputActions = { setDraft: (draft) => state.set({ ...state.getSnapshot(), draft }) }
+  const shell = { state, actions: inputActions, focus: t.mock.fn() }
+  let binding
+  // Sibling providers enforce inject. Services on the root or a plain test context do not.
+  const services = {
+    slots: ctx.slots,
+    locale: ctx.locale,
+    uiConversation: { events: { register: () => () => {} } },
+    sessions: { binding: id => id === 's' ? binding : undefined },
+    conversation: { input: { shell: id => id === 's' ? shell : undefined } },
+  }
+  await root.use({
+    apply(owner) {
+      for (const [name, service] of Object.entries(services)) owner.provide(name, service)
+    },
+  })
+  await root.use(plugin)
+  const data = new Map([['next-actions', { model: buildModel() }], ['turn-tail', { closing: {} }]])
+  const { container } = roots.mountSlot(ctx.slots.require('conversation.chat.turnTail'), {
+    locale: ctx.locale,
+    ownerProps: {
+      sessionId: 's', turn: { turn: 1, end: {}, data }, inputActions,
+      useInput: select => select(state.getSnapshot()),
+    },
+  })
+  const click = () => roots.act(() => { chipsOf(container)[0].click() })
+  click()
+  assert.equal(state.getSnapshot().draft, '')
+  assert.equal(shell.focus.mock.callCount(), 0)
+  binding = { sessionId: 's' }
+  click()
+  assert.equal(state.getSnapshot().draft, '跑一下测试。')
+  assert.equal(shell.focus.mock.callCount(), 1)
 })
 
 function mountDeclined(t, draft = '我的草稿 \n') {
