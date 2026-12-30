@@ -1,5 +1,9 @@
 # 版本记录
 
+## 0.1.17 — 2026-12-30
+
+- 让截图用的临时会话显式选择支持直接工具调用的预设。
+
 ## 0.1.16 — 2026-12-29
 
 - Add full-window showcase scene for organization profile.
