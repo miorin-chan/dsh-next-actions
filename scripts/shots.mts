@@ -1,3 +1,5 @@
+import { appendFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { bySel, pointerAway, sendMessage, setWindowViewport, windowTarget, type Pilot, type SceneContext } from '@miorin/dsh-plugin-shots'
 
 const card = bySel('.dshna-card')
@@ -20,6 +22,14 @@ const suggestionsFor = ({ pick }: SceneContext) => [
 
 const pilot: Pilot = {
   locales: ['zh', 'en'],
+  async seed({ home }) {
+    // The mock calls the named tool directly. DSH 0.4.1 defaults to run_code only.
+    await appendFile(join(home, 'profiles/web/cordis.patch.yml'), `- id: agent-preset-registry
+  config:
+    default: standard
+    legacyEnabled: true
+`)
+  },
   model: (context) => ({
     modelName: 'DeepSeek',
     turns: [{
