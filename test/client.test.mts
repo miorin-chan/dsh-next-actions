@@ -278,13 +278,13 @@ function actions({ insert = true, insertion = { start: 3, end: 3, draftRev: 7 } 
 
 test('fill replaces with setDraft and owns the text', () => {
   const input = actions()
-  assert.equal(fill(input, '', null, '跑一下测试。', 's'), '跑一下测试。')
+  assert.deepEqual(fill(input, '', null, '跑一下测试。', 's'), { kind: 'replaced', draft: '跑一下测试。' })
   assert.deepEqual(input.calls, [['setDraft', '跑一下测试。']])
 })
 
 test('fill inserts at the caret as one editor edit, keeping the user draft', () => {
   const input = actions()
-  assert.equal(fill(input, '我的草稿', null, '跑一下测试。', 's'), null)
+  assert.deepEqual(fill(input, '我的草稿', null, '跑一下测试。', 's'), { kind: 'edited' })
   assert.deepEqual(input.calls, [['insertText', '\n\n跑一下测试。', { start: 3, end: 3, draftRev: 7 }]])
 })
 
@@ -312,7 +312,7 @@ test('fill locates the end of a referenced draft for the newline rule', () => {
 
 test('fill consumes a trailing space as a same-paragraph signal', () => {
   const chinese = actions({ insertion: { start: 6, end: 6, draftRev: 7 } })
-  assert.equal(fill(chinese, '先看日志。 ', '先看日志。', '跑一下测试。', 's'), null)
+  assert.deepEqual(fill(chinese, '先看日志。 ', '先看日志。', '跑一下测试。', 's'), { kind: 'edited' })
   assert.deepEqual(chinese.calls, [['setDraft', '先看日志。跑一下测试。']])
 
   const english = actions({ insertion: { start: 12, end: 12, draftRev: 7 } })
@@ -374,27 +374,12 @@ function warningsFrom(run) {
   return warnings
 }
 
-test('fill appends with setDraft when the editor refuses or lacks insertText, and reports it', () => {
-  const warnings = warningsFrom(() => {
-    const refused = actions({ insert: false })
-    fill(refused, '我的草稿 ', null, '跑一下测试。', 's')
-    assert.deepEqual(refused.calls.at(-1), ['setDraft', '我的草稿 \n\n跑一下测试。'])
-    const legacy = { calls: [], setDraft(text) { this.calls.push(text) } }
-    fill(legacy, '我的草稿', null, '跑一下测试。', 's')
-    assert.deepEqual(legacy.calls, ['我的草稿\n\n跑一下测试。'])
-    const broken = {
-      calls: [],
-      setDraft(text) { this.calls.push(text) },
-      captureInsertion: () => ({ start: 3, end: 3, draftRev: 7 }),
-      insertText() { throw new Error('editor gone') },
-    }
-    fill(broken, '我的草稿', null, '跑一下测试。', 's')
-    assert.deepEqual(broken.calls, ['我的草稿\n\n跑一下测试。'])
-  })
-  assert.equal(warnings.length, 3)
-  assert.match(String(warnings[0][0]), /^\[dsh-next-actions\] insertText declined/)
-  assert.match(String(warnings[1][0]), /^\[dsh-next-actions\] insert at caret failed/)
-  assert.equal(warnings[2][1].message, 'editor gone')
+test('without a safe append path a missing or broken editor never flattens the draft', () => {
+  const input = actions()
+  for (const insertText of [undefined, () => { throw new Error('editor gone') }]) {
+    warningsFrom(() => fill({ ...input, insertText }, '我的草稿', null, '跑一下测试。', 's'))
+    assert.deepEqual(input.calls, [])
+  }
 })
 
 function buildModel() {
@@ -454,7 +439,7 @@ function mountCard(t, initial = {}) {
   const { dom, cleanups } = useTestEnv(t)
   const ctx = createTestContext({
     activeLocale: initial.lang ?? 'zh',
-    services: { uiConversation: { events: { register: () => () => {} } } },
+    services: { uiConversation: { events: { register: () => () => {} } }, ...initial.services },
   })
   plugin.apply(ctx)
   const entry = ctx.slots.require('conversation.chat.turnTail')
@@ -462,6 +447,7 @@ function mountCard(t, initial = {}) {
   const roots = loaded.createRootManager()
   const react = loaded.react
   const inputSource = createObservableSource({
+    phase: 'plain',
     draft: initial.draft ?? '',
     occurrences: initial.occurrences ?? [],
   })
@@ -483,7 +469,7 @@ function mountCard(t, initial = {}) {
       useInput,
       useChat,
       useSession,
-      sessionId: 's',
+      sessionId: opts.sessionId ?? 's',
     }
   }
 
@@ -507,11 +493,11 @@ function mountCard(t, initial = {}) {
     roots.act(() => {
       if ('lang' in next && next.lang !== undefined) ctx.locale.setLocale(next.lang)
       if ('draft' in next || 'occurrences' in next) {
-        inputSource.set({ draft: current.draft ?? '', occurrences: current.occurrences ?? [] })
+        inputSource.set({ phase: 'plain', draft: current.draft ?? '', occurrences: current.occurrences ?? [] })
       }
       if ('sent' in next) chatSource.set(makeTimelineSnapshot(current.sent ?? null))
       if ('subagent' in next) sessionSource.set({ subagent: current.subagent ?? false })
-      if ('model' in next || 'end' in next || 'closing' in next || 'inputActions' in next) {
+      if ('model' in next || 'end' in next || 'closing' in next || 'inputActions' in next || 'sessionId' in next) {
         ownerSource.set(buildOwnerProps(current))
       }
     })
@@ -523,7 +509,7 @@ function mountCard(t, initial = {}) {
     roots.act(() => { summary.click() })
   }
 
-  return { dom, ctx, locales, container: mounted.container, act: roots.act, update, open }
+  return { dom, ctx, locales, container: mounted.container, act: roots.act, update, open, inputSource }
 }
 
 const rootOf = (container) => container.firstElementChild
@@ -582,6 +568,135 @@ test('chips are disabled without input actions and a click fills the draft', (t)
   const chips = chipsOf(mountCard(t, { inputActions: input }).container)
   chips[0].click()
   assert.deepEqual(input.calls, [['setDraft', '跑一下测试。']])
+})
+
+function mountDeclined(t, draft = '我的草稿 \n') {
+  const input = actions({ insert: false })
+  const binding = { sessionId: 's' }
+  const sessions = { binding: (id) => id === 's' ? binding : undefined }
+  const shell = { actions: input, focus: t.mock.fn() }
+  const append = t.mock.fn((target, options) => {
+    assert.equal(target, binding)
+    assert.equal(options.whenDraftExists, 'append')
+    const current = shell.state.getSnapshot()
+    shell.state.set({ ...current, draft: current.draft + '\n' + options.prompt })
+    return 'applied'
+  })
+  const resolver = { shell: (id) => id === 's' ? shell : undefined, requestDraftInitialization: append }
+  const card = mountCard(t, { draft, inputActions: input, services: { sessions, conversation: { input: resolver } } })
+  shell.state = card.inputSource
+  const status = () => textOf(card.container.querySelector('[role=status]'))
+  const click = () => warningsFrom(() => card.act(() => { chipsOf(card.container)[0].click() }))
+  return { card, input, shell, sessions, append, status, click }
+}
+
+test('a declined insertion announces the confirmed append briefly and keeps the draft editable', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { card, input, shell, status, click } = mountDeclined(t)
+  click()
+  assert.equal(shell.state.getSnapshot().draft, '我的草稿 \n\n跑一下测试。')
+  assert.equal(status(), '已追加到草稿末尾')
+  assert.equal(shell.focus.mock.callCount(), 1)
+  assert.deepEqual(input.calls.map(([name]) => name), ['insertText'])
+  card.update({ lang: 'en' })
+  assert.equal(status(), 'Added to the end of the draft')
+  card.act(() => t.mock.timers.tick(4000))
+  assert.equal(status(), '')
+  click()
+  assert.equal(shell.state.getSnapshot().draft, '我的草稿 \n\n跑一下测试。\n\n跑一下测试。')
+  assert.ok(status())
+  card.update({ sessionId: 'other', inputActions: actions() })
+  assert.equal(status(), '')
+  card.update({ sessionId: 's', inputActions: input })
+  assert.equal(status(), '')
+})
+
+test('an existing blank line uses an end span at the captured revision without replacing reference chips', (t) => {
+  const { card, shell, input, click, status, append } = mountDeclined(t, '@file\n\n')
+  const occurrences = [{ length: 5 }]
+  const attachmentIds = ['attachment']
+  const initial = { draft: '@file\n\n', phase: 'plain', draftRev: 7, occurrences, attachmentIds }
+  const selection = { start: 0, end: 1, draftRev: 7 }
+  input.captureInsertion = () => selection
+  const attempts = []
+  input.insertText = (text, span) => {
+    attempts.push([text, span])
+    if (span === selection) return false
+    shell.state.set({ ...initial, draft: initial.draft + text, draftRev: 8 })
+    return true
+  }
+  card.act(() => shell.state.set(initial))
+  click()
+  assert.deepEqual(attempts, [['\n\n跑一下测试。', selection], ['跑一下测试。', { start: 3, end: 3, draftRev: 7 }]])
+  assert.equal(status(), '已追加到草稿末尾')
+  assert.equal(append.mock.callCount(), 0)
+  assert.deepEqual(input.calls, [])
+})
+
+test('a locked composer refuses replacement and cannot transfer ownership after it unlocks', (t) => {
+  const { card, shell, input, status, click } = mountDeclined(t, '')
+  card.act(() => shell.state.set({ draft: '', occurrences: [], phase: 'sending' }))
+  click()
+  assert.deepEqual(input.calls, [])
+  assert.equal(status(), '未能填入建议，请重试')
+  card.update({ draft: '跑一下测试。' })
+  click()
+  assert.equal(input.calls[0][0], 'insertText')
+})
+
+test('blocked, silent and throwing appends never announce success, even if the same draft is later typed', (t) => {
+  const { card, shell, append, status, click } = mountDeclined(t, '原文')
+  for (const attempt of [() => 'blocked', () => 'applied', () => { throw new Error('locked') }]) {
+    append.mock.mockImplementation(attempt)
+    click()
+    assert.equal(status(), '未能填入建议，请重试')
+    assert.equal(shell.state.getSnapshot().draft, '原文')
+    assert.equal(shell.focus.mock.callCount(), 0)
+  }
+  card.update({ draft: '原文\n\n跑一下测试。' })
+  assert.equal(status(), '')
+})
+
+test('a newer edit or a replaced session invalidates the append before it can overwrite a draft', (t) => {
+  const { shell, input, sessions, append, click, status } = mountDeclined(t)
+  input.insertText = () => {
+    shell.state.set({ ...shell.state.getSnapshot(), draft: '新内容' })
+    return false
+  }
+  click()
+  assert.equal(append.mock.callCount(), 0)
+  assert.equal(shell.state.getSnapshot().draft, '新内容')
+  assert.deepEqual(input.calls, [])
+  input.insertText = () => false
+  sessions.binding = () => undefined
+  click()
+  assert.equal(append.mock.callCount(), 0)
+  assert.notEqual(status(), '已追加到草稿末尾')
+})
+
+test('a change of session generation during append suppresses stale success and focus', (t) => {
+  const { sessions, shell, status, click, append } = mountDeclined(t)
+  append.mock.mockImplementation(() => {
+    sessions.binding = () => undefined
+    shell.state.set({ draft: '我的草稿 \n\n跑一下测试。', occurrences: [] })
+    return 'applied'
+  })
+  click()
+  assert.notEqual(status(), '已追加到草稿末尾')
+  assert.equal(shell.focus.mock.callCount(), 0)
+})
+
+test('ordinary insertion and replacement stay quiet, and draft ownership never transfers between sessions', (t) => {
+  const first = actions()
+  const card = mountCard(t, { inputActions: first })
+  const click = (index) => card.act(() => { chipsOf(card.container)[index].click() })
+  click(0)
+  assert.equal(textOf(card.container.querySelector('[role=status]')), '')
+  const other = actions()
+  card.update({ sessionId: 'other', draft: '跑一下测试。', inputActions: other })
+  click(1)
+  assert.equal(other.calls[0][0], 'insertText')
+  assert.equal(textOf(card.container.querySelector('[role=status]')), '')
 })
 
 test('a click after a space joins the same paragraph through the card', (t) => {

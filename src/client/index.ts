@@ -46,6 +46,8 @@ import type {
   ConversationNodeContext,
   ConversationNodeDefinitionInput,
   InputActions,
+  SessionInput,
+  SessionInputResolver,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { LocaleDictOf, SlotMap, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -107,6 +109,7 @@ const STYLES = `
   overflow-wrap: anywhere;
 }
 .dshna-mark { display: inline-block; vertical-align: -3px; margin-right: 6px; }
+.dshna-context[role="status"]:not(:empty) { margin-top: 6px; font-size: 12px; line-height: 18px; }
 .dshna-head { display: flex; align-items: flex-start; gap: 8px; }
 .dshna-head > .dshna-context { flex: 1; min-width: 0; }
 .dshna-head[data-collapsible] { cursor: pointer; }
@@ -223,6 +226,8 @@ const TAIL_ORDER = 1000
 const EN = Object.freeze({
   'card.title': 'Suggested next actions',
   'card.collapse': 'Collapse suggested next actions',
+  'fill.appended': 'Added to the end of the draft',
+  'fill.failed': 'Could not add the suggestion. Try again.',
   'chip.recommended': 'Recommended',
   'chip.danger': 'Needs confirmation',
   'chip.sent': 'Sent',
@@ -259,6 +264,8 @@ declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
 const ZH: LocaleDictOf<'nextActions'> = Object.freeze({
   'card.title': '下一步建议',
   'card.collapse': '收起下一步建议',
+  'fill.appended': '已追加到草稿末尾',
+  'fill.failed': '未能填入建议，请重试',
   'chip.recommended': '推荐',
   'chip.danger': '需确认',
   'chip.sent': '已发送',
@@ -281,6 +288,8 @@ const ZH: LocaleDictOf<'nextActions'> = Object.freeze({
 const JA: LocaleDictOf<'nextActions'> = Object.freeze({
   'card.title': '次のアクション候補',
   'card.collapse': '次のアクション候補を折りたたむ',
+  'fill.appended': '下書きの末尾に追加しました',
+  'fill.failed': '候補を入力できませんでした。もう一度お試しください。',
   'chip.recommended': 'おすすめ',
   'chip.danger': '確認が必要',
   'chip.sent': '送信済み',
@@ -300,6 +309,8 @@ const JA: LocaleDictOf<'nextActions'> = Object.freeze({
 const ES: LocaleDictOf<'nextActions'> = Object.freeze({
   'card.title': 'Próximos pasos sugeridos',
   'card.collapse': 'Contraer los próximos pasos sugeridos',
+  'fill.appended': 'Se añadió al final del borrador',
+  'fill.failed': 'No se pudo añadir la sugerencia. Vuelva a intentarlo.',
   'chip.recommended': 'Recomendado',
   'chip.danger': 'Requiere confirmación',
   'chip.sent': 'Enviado',
@@ -319,6 +330,8 @@ const ES: LocaleDictOf<'nextActions'> = Object.freeze({
 const FR: LocaleDictOf<'nextActions'> = Object.freeze({
   'card.title': 'Prochaines actions suggérées',
   'card.collapse': 'Replier les prochaines actions suggérées',
+  'fill.appended': 'Ajouté à la fin du brouillon',
+  'fill.failed': 'Impossible d’ajouter la suggestion. Réessayez.',
   'chip.recommended': 'Recommandée',
   'chip.danger': 'Confirmation requise',
   'chip.sent': 'Envoyée',
@@ -338,6 +351,8 @@ const FR: LocaleDictOf<'nextActions'> = Object.freeze({
 const DE: LocaleDictOf<'nextActions'> = Object.freeze({
   'card.title': 'Vorgeschlagene nächste Schritte',
   'card.collapse': 'Vorgeschlagene nächste Schritte einklappen',
+  'fill.appended': 'Am Ende des Entwurfs eingefügt',
+  'fill.failed': 'Der Vorschlag konnte nicht eingefügt werden. Versuchen Sie es erneut.',
   'chip.recommended': 'Empfohlen',
   'chip.danger': 'Bestätigung erforderlich',
   'chip.sent': 'Gesendet',
@@ -357,6 +372,8 @@ const DE: LocaleDictOf<'nextActions'> = Object.freeze({
 const RU: LocaleDictOf<'nextActions'> = Object.freeze({
   'card.title': 'Предлагаемые следующие действия',
   'card.collapse': 'Свернуть предлагаемые следующие действия',
+  'fill.appended': 'Добавлено в конец черновика',
+  'fill.failed': 'Не удалось вставить предложение. Попробуйте ещё раз.',
   'chip.recommended': 'Рекомендуется',
   'chip.danger': 'Требует подтверждения',
   'chip.sent': 'Отправлено',
@@ -376,6 +393,8 @@ const RU: LocaleDictOf<'nextActions'> = Object.freeze({
 const PT: LocaleDictOf<'nextActions'> = Object.freeze({
   'card.title': 'Próximas ações sugeridas',
   'card.collapse': 'Recolher as próximas ações sugeridas',
+  'fill.appended': 'Adicionado ao fim do rascunho',
+  'fill.failed': 'Não foi possível adicionar a sugestão. Tente novamente.',
   'chip.recommended': 'Recomendada',
   'chip.danger': 'Requer confirmação',
   'chip.sent': 'Enviada',
@@ -770,19 +789,21 @@ function separatorFor(draft: string): string {
   return newlines >= 2 ? '' : '\n'
 }
 
-/** Internal shape of the conversation service reached through `ctx.get`, verified against 0.2.2-rc.5. */
-interface ConversationInputLookup {
-  readonly input?: { shell?(sessionId: string): { focus?(): void } | undefined }
-}
-
-/** Put the caret back in the composer after a fill; a convenience only. */
-function focusComposer(ctx: Context | null, sessionId: string | undefined): void {
-  if (ctx === null || sessionId === undefined) return
-  const conversation = ctx.get('conversation') as unknown as ConversationInputLookup | undefined
-  conversation?.input?.shell?.(sessionId)?.focus?.()
+/** Internal shell lookup. The slot's actions have one stable identity per retained session. */
+type Composer = Pick<SessionInput, 'state' | 'focus'> & { readonly actions: DraftActions }
+type InputResolver = SessionInputResolver & { shell(sessionId: string): Composer }
+type SessionBinding = Parameters<SessionInputResolver['requestDraftInitialization']>[0]
+interface ClientSessions {
+  binding(sessionId: string): SessionBinding | undefined
 }
 
 let sharedCtx: Context | null = null
+
+type FillResult =
+  | { kind: 'replaced'; draft: string }
+  | { kind: 'edited' }
+  | { kind: 'appended'; draft: string }
+  | { kind: 'failed' }
 
 function fill(
   actions: DraftActions,
@@ -791,42 +812,65 @@ function fill(
   prompt: string,
   sessionId: string | undefined,
   occurrences: readonly ReferenceOccurrence[] = EMPTY_OCCURRENCES,
-): string | null {
-  let next: string | null = null
-  let ownedNext: string | null = null
-  if (fillMode(draft, owned) === 'insert') {
-    const appended = (): string => `${draft}${separatorFor(draft)}${prompt}`
-    try {
+): FillResult {
+  const ctx = sharedCtx
+  try {
+    const input = ctx?.get('conversation')?.input as InputResolver | undefined
+    const shell = sessionId === undefined ? undefined : input?.shell(sessionId)
+    const before = shell?.state?.getSnapshot()
+    const sessions = ctx?.sessions as unknown as ClientSessions | undefined
+    const binding = sessionId === undefined ? undefined : sessions?.binding(sessionId)
+    if (shell?.actions && (shell.actions !== actions || !binding)) return { kind: 'failed' }
+    if (before && (before.draft !== draft || (before.phase !== 'plain' && before.phase !== 'claimed'))) {
+      return { kind: 'failed' }
+    }
+    let result: FillResult
+    if (fillMode(draft, owned) === 'replace' && occurrences.length === 0) {
+      actions.setDraft(prompt)
+      if (shell?.state && shell.state.getSnapshot().draft !== prompt) return { kind: 'failed' }
+      result = { kind: 'replaced', draft: prompt }
+    } else {
       const insertion = actions.captureInsertion()
       const atEnd = caretAtEnd(insertion, draft, occurrences)
-      const signal = atEnd ? signalOf(owned, draft) : null
+      const signal = atEnd && occurrences.length === 0 ? signalOf(owned, draft) : null
       if (signal !== null) {
-        // The trailing whitespace is a signal: consume it into the
-        // separator and rewrite the card's own text as one editor edit.
-        next = consumeSignal(owned ?? '', signal, prompt)
+        actions.setDraft(consumeSignal(owned ?? '', signal, prompt))
+        result = { kind: 'edited' }
+      } else if (actions.insertText((atEnd ? separatorFor(draft) : '\n\n') + prompt, insertion)) {
+        result = { kind: 'edited' }
       } else {
-        // One editor edit at the caret: keeps @ references, undoable with ⌘Z.
-        const separator = atEnd ? separatorFor(draft) : '\n\n'
-        if (actions.insertText(`${separator}${prompt}`, insertion) !== true) {
-          console.warn('[dsh-next-actions] insertText declined; appending the action instead')
-          next = appended()
+        // Replacing the plain text here would discard reference chips and quotes.
+        if (!input || !shell || !binding || !before || !sessions) return { kind: 'failed' }
+        const current = () => ctx === sharedCtx && sessions.binding(binding.sessionId) === binding
+        if (!current() || shell.state.getSnapshot() !== before) return { kind: 'failed' }
+        const separator = separatorFor(draft)
+        // Native append adds one paragraph break. If a blank line already exists,
+        // use a collapsed end span guarded by the original revision instead.
+        if (separator === '') {
+          const end = detectLength(draft, occurrences)
+          if (!actions.insertText(prompt, { ...insertion, start: end, end })) return { kind: 'failed' }
+        } else {
+          const outcome = input.requestDraftInitialization(binding, {
+            whenDraftExists: 'append',
+            prompt: separator.slice(1) + prompt,
+          })
+          if (outcome !== 'applied') return { kind: 'failed' }
         }
+        const expected = draft + separator + prompt
+        if (!current() || shell.state.getSnapshot().draft !== expected) return { kind: 'failed' }
+        result = { kind: 'appended', draft: expected }
       }
-    } catch (error) {
-      console.warn('[dsh-next-actions] insert at caret failed; appending the action instead', error)
-      next = appended()
     }
-  } else {
-    next = prompt
-    ownedNext = prompt
+    try {
+      shell?.focus()
+    } catch {
+      // Focus is a convenience; the draft is already filled.
+    }
+    return result
+  } catch (error) {
+    console.warn('[dsh-next-actions] could not fill draft', error)
+    return { kind: 'failed' }
   }
-  if (next !== null) actions.setDraft(next)
-  try {
-    focusComposer(sharedCtx, sessionId)
-  } catch {
-    // Focus is a convenience; the draft is already filled.
-  }
-  return ownedNext
 }
 
 function Mark({ size = 16 }: { readonly size?: number }): ReactElement {
@@ -1057,7 +1101,11 @@ function endsTextSelection(element: HTMLElement): boolean {
   return selection !== null && !selection.isCollapsed && selection.containsNode(element, true)
 }
 
-function NextActionsCard({
+function NextActionsCard(props: NextActionsCardProps): ReactElement {
+  return h(SessionCard, { ...props, key: props.sessionId })
+}
+
+function SessionCard({
   turn,
   inputActions,
   useInput,
@@ -1066,7 +1114,8 @@ function NextActionsCard({
   sessionId,
   t,
 }: NextActionsCardProps): ReactElement | null {
-  const ownedRef = useRef<string | null>(null)
+  const ownedRef = useRef<{ actions: DraftActions; draft: string } | null>(null)
+  const [notice, setNotice] = useState<{ key: 'fill.appended' | 'fill.failed'; draft: string } | null>(null)
   // Both states are mounted, so the toggle that was not clicked takes focus.
   const summaryRef = useRef<HTMLButtonElement | null>(null)
   const toggleRef = useRef<HTMLButtonElement | null>(null)
@@ -1074,6 +1123,12 @@ function NextActionsCard({
   // This mount's explicit choice; `null` follows the session log.
   const [expandedChoice, setExpandedChoice] = useState<boolean | null>(null)
   const draft = useInput?.((state) => state?.draft ?? '') ?? ''
+  useEffect(() => {
+    if (!notice) return
+    if (notice.draft !== draft) return setNotice(null)
+    const timer = setTimeout(() => setNotice(null), 3000)
+    return () => clearTimeout(timer)
+  }, [notice, draft])
   const occurrences = useInput?.((state) => state?.occurrences ?? EMPTY_OCCURRENCES) ?? EMPTY_OCCURRENCES
   const sent = useChat?.((snapshot) => nextSent(snapshot, turn?.turn)) ?? null
   const subagent = useSession?.((state) => state?.subagent ?? null)
@@ -1143,7 +1198,12 @@ function NextActionsCard({
             : t('chip.aria', { label: suggestion.label, prompt: suggestion.prompt }),
         onClick: () => {
           if (inputActions === null || inputActions === undefined) return
-          ownedRef.current = fill(inputActions, draft, ownedRef.current, suggestion.prompt, sessionId, occurrences)
+          const owned = ownedRef.current?.actions === inputActions ? ownedRef.current.draft : null
+          const result = fill(inputActions, draft, owned, suggestion.prompt, sessionId, occurrences)
+          ownedRef.current = result.kind === 'replaced' ? { actions: inputActions, draft: result.draft } : null
+          if (result.kind === 'appended') setNotice({ key: 'fill.appended', draft: result.draft })
+          else if (result.kind === 'failed') setNotice({ key: 'fill.failed', draft })
+          else if (notice) setNotice(null)
         },
       },
       icon,
@@ -1221,6 +1281,7 @@ function NextActionsCard({
                   ),
             ),
             h('div', { className: 'dshna-chips' }, suggestions.map(chip)),
+            h('div', { className: 'dshna-context', role: 'status' }, notice?.draft === draft ? t(notice.key) : null),
           ),
         ),
       ),
