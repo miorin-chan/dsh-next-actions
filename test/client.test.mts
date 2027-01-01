@@ -647,7 +647,8 @@ test('a card loaded by Cordis rechecks the composer and session after conversati
       owner.provide('conversation', { input: { shell: id => id === 's' ? shell : undefined } })
     },
   })
-  const provider = await provideConversation()
+  const provider = provideConversation()
+  await provider
   await root.use(plugin)
   const data = new Map([['next-actions', { model: buildModel() }], ['turn-tail', { closing: {} }]])
   const { container } = roots.mountSlot(ctx.slots.require('conversation.chat.turnTail'), {
