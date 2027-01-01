@@ -594,8 +594,11 @@ test('card is hidden for unfinished turns, subagents and missing models', (t) =>
 test('chips are disabled without input actions and a click fills the draft', (t) => {
   const disabled = chipsOf(mountCard(t, { inputActions: null }).container)
   assert.equal(disabled[0].disabled, true)
+  assert.equal(disabled[0].hasAttribute('data-dsh-composer-edit'), false)
   const input = actions()
   const card = mountCard(t, { inputActions: input })
+  assert.equal(card.container.querySelectorAll('[data-dsh-composer-edit]').length, 2)
+  assert.ok(chipsOf(card.container).every(button => button.hasAttribute('data-dsh-composer-edit')))
   card.act(() => { chipsOf(card.container)[0].click() })
   assert.deepEqual(input.calls, [['setDraft', '跑一下测试。']])
 })

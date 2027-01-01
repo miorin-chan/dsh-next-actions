@@ -1188,6 +1188,7 @@ function SessionCard({
         key: index,
         type: 'button',
         className: 'dshna-chip',
+        'data-dsh-composer-edit': canWrite ? '' : undefined,
         'data-recommended': suggestion.recommended ? '' : undefined,
         'data-used': usage ?? undefined,
         disabled: !canWrite,
