@@ -33,7 +33,7 @@
  */
 
 import { compactText, lcsDiceAtLeast } from '@miorin/draft-match'
-import { mountPluginStyle } from '@miorin/dsh-client-micro-ui/style'
+import { mountPluginStyle } from '@miorin/workbench-ui/style'
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent, ReactElement, ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
