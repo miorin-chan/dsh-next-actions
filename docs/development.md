@@ -10,20 +10,20 @@
 ```sh
 pnpm --dir ../../packages/draft-match install --frozen-lockfile
 pnpm install --frozen-lockfile
-npm run check
+pnpm run check
 ```
 
 构建生成 `index.js` 和 `client.js`，并将参数规范化模块内联到 Host 入口。
-Git 忽略这两个产物，npm 发布包包含它们。修改源码后可用 `npm run build` 更新产物。
+Git 忽略这两个产物，npm 发布包包含它们。修改源码后可用 `pnpm run build` 更新产物。
 [Host 源码](../src/host/index.ts) · [Client 源码](../src/client/index.ts)
 
 源码与产物的目录结构详见[项目约定](../AGENTS.md#structure-and-boundaries)。
 宣传片源码、封面和渲染脚本位于仓库的 `assets/promo/`，成片由脚本在本地生成。
 
-`npm run check` 依次运行 `node --test`、`tsc -p tsconfig.json`、
+`pnpm run check` 依次运行 `node --test`、`tsc -p tsconfig.json`、
 `node scripts/build.mjs --check` 和 `node scripts/sync-types.mjs --check`，检查行为、
 类型、构建产物一致性和 DSH 类型包版本。
-升级 DSH 后，运行 `node scripts/sync-types.mjs`，按输出的安装命令更新类型依赖，再运行 `npm run check`。
+升级 DSH 后，运行 `node scripts/sync-types.mjs`，按输出的安装命令更新类型依赖，再运行 `pnpm run check`。
 从 DSH 默认工作区根目录检查插件骨架。
 
 ```sh
@@ -67,13 +67,13 @@ dsh plugin --profile desktop add link:/path/to/dsh-next-actions
 [package.json](../package.json) · [版本日志](../CHANGELOG.md)
 
 ```sh
-npm run check
-npm pack --dry-run
+pnpm run check
+pnpm pack --dry-run
 release_version="$(node -p 'require("./package.json").version')"
 git tag -a "v$release_version" -m "v$release_version"
 git push origin main --tags
-npm publish --access public
-npm view @miorin/dsh-next-actions version   # 确认 latest 指向新版本
+# 推送 v* 标签后由 GitHub Actions 通过 OIDC 自动发布到 npm
+pnpm view @miorin/dsh-next-actions version   # 确认 latest 指向新版本
 ```
 
 发布后在临时 `DSH_HOME` 中从 npm registry 安装一次。
